@@ -3,8 +3,8 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). Next step: the scaffold.
-**Last updated:** 2026-11-14
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15. Phase 1 runs into Nov 23–29 (section 9). Next step: signing and the accounts, with the Phase 1 repo work alongside.
+**Last updated:** 2026-11-22
 
 ---
 
@@ -20,8 +20,6 @@ Turn a spare ThinkPad into a server that:
 6. **Survives power outages and reboots cleanly**, and comes back on its own.
 7. **Later, outside this project:** home-network services on their own encrypted volume (planned privately), and read-only monitoring of apps hosted elsewhere, with the owner's approval.
 
-**Show-and-tell (Mon Dec 7):** a presentation of what I built and learned, using screenshots, the Discord history and eval results. No live demo.
-
 **Scope on purpose:** this project is meant to be bigger than the course hours. Section 9 is a **priority order**: the most important work comes first, and anything unfinished by Dec 13 continues afterward.
 
 ---
@@ -30,20 +28,18 @@ Turn a spare ThinkPad into a server that:
 
 - **Assignment:** TCSS 490 Artifact 5, "The Moonshot." It takes 40–60 hours over five weeks and is graded on a genuine attempt.
 - **Weekly portfolio submissions** (end of Weeks 6–9): my portfolio link, with the Artifact 5 card updated, on **Sun Nov 15, Nov 22, Nov 29 and Dec 6**.
-- **Monday office hours:** show progress on **Nov 16, 23 and 30**. Each needs about 15 minutes of prep (a screenshot and a status line) plus a log entry.
-- **Final show-and-tell:** Mon Dec 7.
 - **Due:** Sun Dec 13, 11:59 PM. The final card needs a title, a link and a short reflection.
 - **What "complete" means:** a genuine attempt, a repo with **a log of plans and changes** (`LOG.md`), and the card on my portfolio.
 
 | Outcome | Evidence |
 |---|---|
 | AO1: Plan and scaffold something too big to hold in one head | This plan, `docs/design/`, `CLAUDE.md`, the skeleton, definitions of done |
-| AO2: Keep a long project on track | `LOG.md`, weekly submissions, Monday check-ins |
+| AO2: Keep a long project on track | `LOG.md`, weekly submissions |
 | AO3: Ship something people can use | My projects live at public URLs |
 | LO 3: Break problems into AI-sized tasks | Phase tasks sized to one session, each with a definition of done |
 | LO 7: Plan and version with traceability | The log, `docs/decisions/`, the review summary, signed merges, deploy and audit records |
 | LO 8: Extend large, unfamiliar codebases | Configuring Prometheus, Alertmanager, Loki/Alloy and cloudflared; containerizing existing apps |
-| LO 9: Communicate technical decisions | Decision records (including dropping disk encryption), runbooks, the show-and-tell, the reflection |
+| LO 9: Communicate technical decisions | Decision records (including dropping disk encryption), runbooks, the reflection |
 | LO 12: AI as an active component | The on-call agent |
 | LO 13: Trade-offs (cost, latency, reliability, security) | Eval results; template vs. AI in the handoff; agent safety design; the disk-encryption decision |
 
@@ -219,12 +215,12 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 > **Before any trip:** set `AUTO_REBOOT=false` in `/etc/nightshift/maintenance.conf`. Travel dates stay out of this public repo.
 
 ### Phase 0: Scaffold (Nov 14–15)
-- [ ] Create the public repo `nightshift`, with `.gitattributes`, `.gitignore` and `.env.example` before the first real commit
-- [ ] `.claude/settings.json`, `.githooks/commit-msg`, then `git config core.hooksPath .githooks`
-- [ ] `CLAUDE.md`, the skeleton, `docs/` (plan, design, runbooks, review summary), the first `LOG.md` entry
-- [ ] Draft `docs/decisions/0002-disk-encryption.md` from `design/host-ops.md`
-- [ ] Turn on GitHub secret scanning and push protection
-- [ ] **Submit the portfolio link with the updated Artifact 5 card (Sun Nov 15, 11:59 PM)**
+- [x] Create the public repo `nightshift`, with `.gitattributes`, `.gitignore` and `.env.example` before the first real commit
+- [x] `.claude/settings.json`, `.githooks/commit-msg`, then `git config core.hooksPath .githooks`
+- [x] `CLAUDE.md`, the skeleton, `docs/` (plan, design, runbooks, review summary), the first `LOG.md` entry
+- [x] Draft `docs/decisions/0002-disk-encryption.md` from `design/host-ops.md`
+- [x] Turn on GitHub secret scanning and push protection
+- [x] **Submit the portfolio link with the updated Artifact 5 card (Sun Nov 15, 11:59 PM)**
 - [ ] *(After the submission is fine)* **Signing:**
   - Create the `nightshift_signing` key with a passphrase, and never `ssh-add` it.
   - Run `git config gpg.format ssh`, `user.signingkey …`, `commit.gpgsign false` and `gpg.ssh.allowedSignersFile …`.
@@ -238,13 +234,13 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
   - Order the backup drive
   - Passkeys or 2FA, and registrar lock
 - **Done when:**
-  - a test secret push is blocked;
-  - `.sh` files check out with LF endings;
-  - the commit hook rejects an attribution line;
-  - the card is submitted.
+  - a test secret push is blocked *(not tested yet)*;
+  - `.sh` files check out with LF endings *(met 2026-11-15, on a fresh clone with `autocrlf=true`)*;
+  - the commit hook rejects an attribution line *(met 2026-11-15, by the hook tests' real commit)*;
+  - the card is submitted *(met 2026-11-15)*.
 
-### Phase 1: Floor, server baseline and the first deployed app (Nov 16–22)
-- [ ] Mon Nov 16: office-hours check-in (log entry)
+### Phase 1: Floor, server baseline and the first deployed app (Nov 16–22, running into Nov 23–29)
+> **2026-11-22:** Phase 1 didn't start in its week, so it runs into Nov 23–29. The repo-side pieces (scripts, units, `policy/`, the deploy service) are built on Windows alongside the reinstall. The "if behind" order above applies.
 - [ ] **Reinstall** with `docs/runbooks/reinstall-server.md`. This covers:
   - the Secure Boot check and shim hold before the first upgrade
   - the emergency console drop-ins and their test
@@ -266,7 +262,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
   - tmpfiles and `host/lib/`
   - `secrets-init.sh`
   - a root-owned `/opt/nightshift` with `nightshift-update` (signature check, review gate, `update.last` seeded by hand)
-- [ ] **Write `laptop-stolen.md` and `workstation-compromised.md`** before the first token goes on the server, and practice one revocation
+- [ ] **Write `laptop-stolen.md` and `workstation-compromised.md`** before the first token goes on the server, and practice one revocation *(both written 2026-11-22; the practice run is next)*
 - [ ] **Networks:**
   - `networks.tsv` and network creation in `start-all.sh`
   - `nightshift-lanblock` (fail closed), its loaded metric, and the acceptance test from every non-internal network
@@ -292,7 +288,6 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
   - A restic restore matches the recorded row counts.
 
 ### Phase 2: Floor, monitoring and alerting (Nov 23–29)
-- [ ] Mon Nov 23: office-hours check-in (log entry)
 - [ ] Create the `mon-prometheus` and `mon-loki` volumes
 - [ ] Prometheus (scrape trust, self-scrape with auth), node_exporter on the host, cAdvisor (pinned), blackbox-inside and blackbox-outside
 - [ ] Alertmanager (`127.0.0.1`, clustering off) → Discord; the four Healthchecks.io checks; the metric files and labels; the rules, with `promtool` tests (including "metric missing"); boot settling
@@ -311,7 +306,6 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
   - `CadvisorBlind` stays quiet.
 
 ### Phase 3: Target, the AI on-call (Nov 30–Dec 6)
-- [ ] Mon Nov 30: office-hours check-in (log entry)
 - [ ] Webhook receiver: API confirmation, deduplication, boot and InternetDown skips, incidents that close only on "resolved"
 - [ ] The chaos stack (its own schema, probing, reset service) and scenarios 1 and 3 (then 2, 4 and 5 if time allows)
 - [ ] Tools: `query_metrics`, `container_status`, `recent_deploys`, then `search_logs` (if Loki) and `deploy_diff`
@@ -319,11 +313,9 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] Audit tables with the `oncall` and `retention` roles, plus a test that runs every write as `oncall`
 - [ ] Morning handoff (template version)
 - [ ] `evals/`: each scenario × several runs
-- [ ] **Sat Dec 5: freeze.** Sun Dec 6 (~1.5 h): the show-and-tell deck and README screenshots
+- [ ] **Sat Dec 5: freeze.** Sun Dec 6: README screenshots
 - [ ] **Submit Sun Dec 6**
 - **Done when:** chaos scenarios 1 and 3 each produce a correct diagnosis with a sensible proposed action in Discord, 3 times out of 3, within 4 minutes of the break.
-
-### Mon Dec 7: Show-and-tell
 
 ### Phase 4: Finish and next tier (Dec 7–13)
 - [ ] Power watcher (Target), with its 7 drills (`design/power.md`)
@@ -398,7 +390,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - **Where those details live instead:** in `/etc/nightshift/` on the server, or in `private/` at the repo root.
   - It's git-ignored (`.gitignore` and `.git/info/exclude`), the pre-commit and pre-push hooks reject any path under it, and CI fails if it ever appears.
   - Read it only when I ask, and never copy anything from it into tracked files.
-- **Screenshots** for the README and the deck are cropped or blurred: no IPs, IDs, tokens, URLs with secrets, or real user data.
+- **Screenshots** for the README are cropped or blurred: no IPs, IDs, tokens, URLs with secrets, or real user data.
 - **Before pushing,** check the diff for any of the above. A pushed secret stays in git history, so rotate it, don't just delete it.
 
 **Enforced mechanically**
@@ -433,7 +425,6 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [x] **D-1 / D-5a: disk encryption.** None for now; the server will be reinstalled without it (Phase 1)
 - [x] OS: Debian 13, headless, unencrypted LVM, 300 GB root
 - [x] Only my own solo projects are hosted; monitoring apps hosted elsewhere is deferred
-- [x] No live demo; show-and-tell is a presentation
 - [x] Schedule: a priority order; the project continues after Dec 13
 - [x] Power: the critical timer and shutdown hook in Phase 2; the watcher in Phase 4 (Target)
 - [x] **D-8: signing.** A dedicated SSH signing key with a passphrase, never in ssh-agent, plus the review gate. A FIDO2 key is a later upgrade

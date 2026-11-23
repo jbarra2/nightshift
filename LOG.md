@@ -51,3 +51,40 @@ Nothing was to be committed or installed, and the server was not to be touched. 
 
 - Turn the hooks on, commit, release to `main`, and submit the portfolio card (Nov 15).
 - Phase 0 continues: signing, then the accounts and their lead times.
+
+---
+
+## 2. Week 2 re-plan and the theft runbooks (Claude Code, 2026-11-22)
+
+**Asked:**
+
+At the end of the project's second week, and running behind, I asked for a briefing on where things stood and a game plan, before any work started. Then, before the evening's submission, I asked for:
+- the plan updated to match;
+- this log entry;
+- the two runbooks the plan needs before the first token goes on the server.
+
+From the options offered, I chose the runbooks for tonight and, for the week, a short finish to the scaffold's review before the Phase 1 work.
+
+**What came back / what changed:**
+
+- **The briefing:**
+  - The scaffold from entry 1 was released on 2026-11-15, and the card was submitted that day.
+  - No Phase 1 work happened this week, in the repo or on the server. That puts the project about one phase behind, 21 days before the due date.
+- **The game plan** splits the work by who's needed. I reinstall the server and set up signing and the accounts. At the same time, Claude Code builds the Phase 1 scripts, units, policy and deploy service on Windows.
+- **`docs/PLAN.md`:**
+  - Phase 0's finished items are ticked, with the date each done condition was met. The test secret push, signing and the accounts stay open.
+  - Phase 1 now runs into Nov 23–29.
+  - The status line and section 2 match.
+- **`docs/runbooks/laptop-stolen.md`:** an inventory with a revoke row for every secret, and twelve revocation steps in order, each with a check, plus a practice run.
+- **`docs/runbooks/workstation-compromised.md`:**
+  - cut the workstation off at the server console;
+  - audit `main` and the running apps;
+  - rotate the account sessions;
+  - make new keys on a clean machine.
+- **`docs/design/host-ops.md`** now points to the runbooks for the steps, so each step has one home.
+
+**Next:**
+
+- Practise one revocation from `laptop-stolen.md`.
+- Reinstall the server, then set up signing and the accounts. The backup drive and the domain come first, because they take time to arrive.
+- Claude Code: finish the scaffold's review, then the Phase 1 repo work, starting with `host/setup/`.
