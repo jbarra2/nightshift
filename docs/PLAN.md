@@ -146,7 +146,7 @@ nightshift/
 ├── README.md                 # what it is, the diagram, screenshots, how to rebuild
 ├── LOG.md                    # course-required log: one dated entry per piece of work
 ├── .gitattributes            # * text=auto eol=lf
-├── .gitignore                # .env, *.env, secrets/, data/, backups/, private/, *.local.*
+├── .gitignore                # .env, *.env, secrets/, /data/, /backups/, private/, *.local.*
 ├── private/                  # my private notes: git-ignored, never committed
 ├── .env.example              # variable NAMES only
 ├── .claude/settings.json     # attribution off; deny rules; ask rules (section 10)

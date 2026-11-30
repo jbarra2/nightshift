@@ -122,3 +122,22 @@ After the scaffold's review, I asked Claude Code to fix its high-severity findin
 
 - I commit this piece, since it changes the hooks, then merge `feature/hook-hardening` into `develop`.
 - Phase 1, starting with `host/setup/`. I decided nightshift should be installable by others, each running their own copy, so every site-specific value is read from config from the start. That decision goes into PLAN §1 and §11 first.
+
+## 4. Data and backups ignored only at the top of the repo (Claude Code, 2026-11-29)
+
+**Asked:**
+
+After committing entry 3's piece and merging it into `develop`, I asked Claude Code to make the `.gitignore` rules for data and backups apply only at the top of the repo, a change I had decided on earlier, so that the evals' synthetic scenarios can be committed when they arrive.
+
+**What came back / what changed:**
+
+- **`.gitignore`:** `data/` and `backups/` became `/data/` and `/backups/`, and `*.dump` is still ignored everywhere. Before, a folder named `data` or `backups` at any depth was ignored, so files put in one would never have been committed.
+- **`PLAN.md` §7:** the tree line for `.gitignore` matches.
+- **Verification:**
+  - `git check-ignore` on 12 paths, before and after the change: the four nested folders were ignored before and are not now, while the top-level folders, dumps, `private/` and `secrets/` are still ignored;
+  - `sh .githooks/test.sh`: 256 passed;
+  - an independent review found no problems, and nothing in the repo relied on the old patterns.
+
+**Next:**
+
+- Phase 1, starting with `host/setup/`, after recording the self-hostable decision in PLAN §1 and §11.
