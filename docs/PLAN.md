@@ -134,7 +134,7 @@ GitHub push ─► GitHub Actions builds the image (:sha-<git>, moves :main) ─
 | **Target** | **On-call agent** + **morning handoff** *(I write this)*; its socket proxy; chaos stack; Loki + Alloy (+ Alloy's socket proxy); **power watcher** *(I write this)*; automated migrations; build provenance |
 | **Moonshot** | **Executor** + deploy API *(I write this)*; postmortems as PRs I open; k3s + GitOps |
 | **Optional** | Tailscale |
-| **After Dec 13** (not graded) | Home-network services: Pi-hole, Samba, Immich (planned privately); external targets (`design/external-targets.md`) |
+| **After Dec 13** (not graded) | Home-network services: Pi-hole, Samba, Immich (planned privately); external targets (`design/external-targets.md`); a pixel-art GUI for the agents (Moonshot tier, my own follow-up) |
 
 ---
 
@@ -150,7 +150,7 @@ nightshift/
 ├── private/                  # my private notes: git-ignored, never committed
 ├── .env.example              # variable NAMES only
 ├── .claude/settings.json     # attribution off; deny rules; ask rules (section 10)
-├── .githooks/               # commit-msg, pre-commit, pre-push (git config core.hooksPath .githooks)
+├── .githooks/               # commit-msg, pre-commit, pre-merge-commit, pre-push (git config core.hooksPath .githooks)
 ├── docs/
 │   ├── PLAN.md               # this file
 │   ├── design/               # network, deploy, host-ops, power, backups, monitoring, oncall, handoff, external-targets
@@ -274,7 +274,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] **`nightshift-stacks`:** `start-all.sh` (15-minute deadline, mount checks, re-validating apps), `stop-all.sh`, the guarded reconcile, `nightshift-apply`, `nightshift-chaos-reset`
 - [ ] **Backups:** unit, timers, snapshot-consistent dumps, restic, a cron check with its time zone, **a restore test from the restic repo**
 - [ ] **Resource limits and healthchecks** on every Phase 1 service
-- [ ] **Submit Sun Nov 22**
+- [x] **Submit Sun Nov 22**
 - **Done when:**
   - SSH with a password is refused, and `nmap` from the LAN shows only port 22.
   - The emergency target gives a root shell at the console.
@@ -338,6 +338,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 3. **Home-network services (planned privately):** off-site backup and restore test first, then the encrypted volume, then the services.
 4. **External targets,** with the app owner's written approval (`design/external-targets.md`).
 5. **Moonshot:** executor and deploy API, postmortems, k3s.
+6. **Idea, Moonshot tier and not part of the course:** a pixel-art GUI that shows each agent and what it's doing, and lets me manage them. Scope it with Claude Code once the course is over.
 
 ---
 
@@ -397,13 +398,14 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - **`.claude/settings.json`** (every shell rule is written for both Bash and PowerShell):
   - `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`
   - `"permissions": {"disableBypassPermissionsMode": "disable", …}`
-  - **deny:** `Read` on `**/.env`, `**/*.env`, `**/secrets/**`; every `git push` (pushes are mine), and on top of that force pushes and pushes to `main`; `git commit --no-verify`, `git commit -n` and changing `core.hooksPath`; switching to, moving or deleting `main`; `git add -f`/`--force`; `git clean`; `gh auth`
+  - **deny:** `Read` on `**/.env`, `**/*.env`, `**/secrets/**`; every `git push` (pushes are mine), and on top of that force pushes and pushes to `main`; `git commit --no-verify`, `git commit -n` and changing `core.hooksPath`; switching to, moving or deleting `main`; `git replace`; `git add -f`/`--force`; `git clean`; `gh auth`
   - **ask:** `ssh`, `scp`, `sftp`, `rsync`; `gh`; `npm install`/`i`/`add`, `npx`, `npm exec`, `npm create`, `npm init`; `git reset --hard`, `git branch -D`, `git stash drop`/`clear` and restoring the whole tree; reading or editing `private/`; editing `.claude/`, `.githooks/`, `.github/workflows/`, `.gitignore` and `.gitattributes`
   - **Behind these:** no real secrets live on the workstation, the signing key isn't in ssh-agent, `npm config set ignore-scripts true` is set, and the server's signature check and review gate stand behind it all.
 - **`.githooks/`:**
   - **`commit-msg`:** `grep -qiE '^(co-authored-by:.*(claude|anthropic)|claude-session:|.*generated with \[?claude code)|claude\.ai/code/session'` rejects the commit. `pre-push` runs it on every outgoing commit, and CI repeats the check on commits and PR bodies.
-  - **`pre-commit`:** rejects any staged path in `.gitignore`'s never-commit groups (`private/`, `secrets/`, `.env` files, key and certificate files, `*.local.*`), even one added with `-f`, then runs gitleaks on the staged changes.
-  - **`pre-push`:** checks every outgoing commit on every branch: no never-commit paths, no AI attribution in its message, and a gitleaks scan. It also rejects a push to `main` unless every first-parent commit after the baseline in `.githooks/signed-baseline` is a signature I made (`git log --first-parent --format=%G?` is `G` for each). While that file is empty, the hook only prints a warning, so the first unsigned scaffold release can go out. I set the baseline once signing works. Set `gpg.ssh.allowedSignersFile` locally so `%G?` can check. Claude Code can't type the signing passphrase, so it can't produce those commits.
+  - **`pre-commit`:** rejects any staged path in `.gitignore`'s never-commit groups (`private/`, `secrets/`, `.env` files, key and certificate files, `*.local.*`), even one added with `-f`, then runs gitleaks on the staged changes. **`pre-merge-commit`** runs the same checks before `git merge` records a merge.
+  - **`pre-push`:** checks every outgoing commit on every branch: no never-commit paths, no AI attribution in its message, and a gitleaks scan. A pushed annotated tag's message, and that of every tag it points at, gets the same attribution check. Outgoing means not reachable from any commit the remote's refs point at, asked with `git ls-remote` at push time (if the remote can't be asked, nothing is pushed). A ref that doesn't point at a commit, or a tag of one, is refused. It also rejects a push to `main` unless every first-parent commit after the baseline in `.githooks/signed-baseline` is a signature I made (`git log --first-parent --format=%G?` is `G` for each). The baseline is read from `main`, never the working tree: from the remote's `main` once it holds one, so moving it takes a signed commit, and otherwise from the `main` being pushed. While it is empty, the hook only prints a warning, so the first unsigned scaffold release can go out. I set the baseline once signing works. Set `gpg.ssh.allowedSignersFile` locally so `%G?` can check. Claude Code can't type the signing passphrase, so it can't produce those commits.
+  - **Real history:** both hooks export `GIT_NO_REPLACE_OBJECTS=1`, so they and gitleaks read the objects git actually commits and pushes, and they refuse a repository with replace refs or grafts. `pre-push` also refuses a shallow clone, reads every message as UTF-8, and pins the programs that verify signatures, so the repository's own config can't change what counts as signed.
 - **GitHub ruleset on `main`:** block force pushes and deletion. Don't turn on GitHub's "require signed commits": it would also reject the unsigned feature commits that come in through each signed merge.
 - **CI:**
   - **Code:** `tsc --noEmit` (strict), Vitest, shellcheck.

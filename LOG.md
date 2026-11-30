@@ -88,3 +88,37 @@ From the options offered, I chose the runbooks for tonight and, for the week, a 
 - Practise one revocation from `laptop-stolen.md`.
 - Reinstall the server, then set up signing and the accounts. The backup drive and the domain come first, because they take time to arrive.
 - Claude Code: finish the scaffold's review, then the Phase 1 repo work, starting with `host/setup/`.
+
+## 3. Hook hardening after the scaffold review (Claude Code, 2026-11-23 to 2026-11-25)
+
+**Asked:**
+
+After the scaffold's review, I asked Claude Code to fix its high-severity finding in the git hooks before starting Phase 1, and to fold the medium findings into the same piece. I asked for independent reviews of the result until a round found nothing high or medium, with every fix tested and every protection broken on purpose to prove a test notices. After the fourth round, I chose to fix that round's findings and move on. Along the way I decided that changes to the hooks are mine to commit. I also asked for a note in the plan about an idea for after the course.
+
+**What came back / what changed:**
+
+- **`.githooks/real-history.sh`** (new), used by both hooks. They and gitleaks read the objects git really commits and pushes, and a repository with replace refs or grafts is refused.
+- **`pre-push`:**
+  - outgoing commits are worked out from what the remote holds, asked with `git ls-remote` at push time;
+  - a ref that isn't a commit, or a tag of one, is refused, and so is a shallow clone;
+  - a pushed annotated tag's message, and those of the tags it points at, go through the attribution check;
+  - the signed baseline is read from `main`, the remote's first, never from the working tree;
+  - messages are read as UTF-8, and the programs that verify signatures are pinned;
+  - every step of the path and signature checks is checked for failure, so a failing tool can't pass for a clean result.
+- **`pre-merge-commit`** (new) runs the pre-commit checks on merges. Both hooks run from the top of the working tree.
+- **`test.sh`:** 256 tests, each in a throwaway repository with its own bare remote and its own GnuPG home. They include:
+  - fake signing programs that vouch for anything, each with a control showing it would fool git if nothing were pinned;
+  - a failure at each git step, and at each tool the checks rely on;
+  - edits to never-commit files that are already tracked, also through `git commit -a` and `git commit -- <path>`;
+  - a baseline deleted or emptied by an unsigned commit, and one read from a `main` other than the checkout;
+  - a check that the hooks, and the files they read, are tracked. A setup step that fails stops the run.
+- **Verification:**
+  - every protection was broken on purpose, one at a time, and a test caught each break; where a first run missed one, a test was added and the rerun caught it;
+  - four rounds of independent security and test review, with every high and medium finding in the hooks fixed with a test.
+- **Docs and settings:** `.claude/settings.json` denies `git replace` and pointing a symbolic ref at `main`. `CLAUDE.md` says changes to `.githooks/` are mine to commit. `PLAN.md` §7 and §10, and `.githooks/README.md`, describe the new behaviour.
+- **`PLAN.md`:** the Nov 22 submission is ticked, and a later idea is noted: a pixel-art GUI that shows and manages the agents, a Moonshot follow-up after Dec 13.
+
+**Next:**
+
+- I commit this piece, since it changes the hooks, then merge `feature/hook-hardening` into `develop`.
+- Phase 1, starting with `host/setup/`. I decided nightshift should be installable by others, each running their own copy, so every site-specific value is read from config from the start. That decision goes into PLAN §1 and §11 first.

@@ -6,16 +6,34 @@
 #   - add no path that must never be committed (never-commit.awk);
 #   - carry no AI attribution in its message (commit-msg);
 #   - pass a gitleaks scan, when gitleaks is installed.
+# An annotated tag's message, and that of every tag it points at, must pass
+# commit-msg too: it is published with the tag.
+# Outgoing means not reachable from any commit the remote's refs point at, as
+# `git ls-remote` reports them at push time. Local tracking refs are not used: a
+# stale one names commits the remote no longer has. A ref that doesn't point at a
+# commit, or a tag of one, can't be checked, so it is refused.
+#
 # A push to main must also have a good signature (%G? = G) on every first-parent
-# commit after the commit in .githooks/signed-baseline. Until signing is set up,
-# that file is empty and this check only warns.
+# commit after the commit named in .githooks/signed-baseline. That file is read
+# from main, never from the working tree: from the remote's main when it has a
+# baseline, so changing it takes a signed commit, and otherwise from the main
+# being pushed. Until signing is set up, it is empty and this check only warns.
+#
+# It refuses a repository that can show it a different history from the one git
+# pushes: replace refs or grafts (real-history.sh), or a shallow clone.
 #
 # git runs it as: pre-push <remote> <url>, with one line per ref on stdin:
 #   <local-ref> <local-sha> <remote-ref> <remote-sha>
 
 hooks_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
-top=$(git rev-parse --show-toplevel) || exit 1
-baseline_file="$top/.githooks/signed-baseline"
+# gitleaks reads its config from the folder it runs in, so run from the top.
+top=$(git rev-parse --show-toplevel) && cd "$top" || exit 1
+. "$hooks_dir/real-history.sh" || exit 1
+real_history pre-push || exit 1
+if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+  echo "pre-push: this is a shallow clone, or git could not tell. A shallow history can hide commits from the checks. Fetch all of it first: git fetch --unshallow" >&2
+  exit 1
+fi
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -46,10 +64,28 @@ else
   echo "pre-push: warning: gitleaks is not installed, so the outgoing commits were not scanned for secrets." >&2
 fi
 
-# check_commits <rev-list arguments...>: the path and message checks for each
-# outgoing commit.
+# What the remote really has: one ^<commit> line for each commit its refs point at
+# that is also here. Asked at push time, so nothing local can stand in for it.
+if ! git ls-remote -- "${2-}" >"$tmp/advertised" </dev/null; then
+  echo "pre-push: could not ask the remote (${2-}) what it already has, so the outgoing commits can't be worked out. Nothing was pushed." >&2
+  exit 1
+fi
+if ! cut -f 1 "$tmp/advertised" >"$tmp/advertised-shas" ||
+  ! sort -u "$tmp/advertised-shas" >"$tmp/advertised-sorted"; then
+  echo "pre-push: could not read the remote's refs. Nothing was pushed." >&2
+  exit 1
+fi
+while read -r sha; do
+  if is_hex "$sha" && git cat-file -e "$sha^{commit}" 2>/dev/null; then
+    printf '^%s\n' "$sha"
+  fi
+done <"$tmp/advertised-sorted" >"$tmp/published"
+
+# check_commits <range file>: the path and message checks for each outgoing
+# commit, the range read from the file by rev-list --stdin. Each step writes a
+# file and is checked on its own, so a failure can't pass for "no bad paths".
 check_commits() {
-  if ! git rev-list "$@" >"$tmp/commits" </dev/null; then
+  if ! git rev-list --stdin <"$1" >"$tmp/commits"; then
     refuse "could not list the outgoing commits."
     return
   fi
@@ -59,7 +95,8 @@ check_commits() {
       refuse "could not list the files in commit $commit."
       continue
     fi
-    if ! bad=$(tr '\000' '\n' <"$tmp/paths" | awk -f "$hooks_dir/never-commit.awk"); then
+    if ! tr '\000' '\n' <"$tmp/paths" >"$tmp/lines" ||
+      ! bad=$(awk -f "$hooks_dir/never-commit.awk" "$tmp/lines"); then
       refuse "could not check the files in commit $commit."
       continue
     fi
@@ -67,7 +104,10 @@ check_commits() {
       refuse "commit $commit adds paths that must never be committed:"
       printf '%s\n' "$bad" | sed 's/^/    /' >&2
     fi
-    if ! git -c log.showSignature=false log -1 --format=%B "$commit" >"$tmp/message" </dev/null; then
+    # UTF-8 whatever i18n.logOutputEncoding or the commit's own encoding say, so the
+    # message is checked as text.
+    if ! git -c i18n.logOutputEncoding=UTF-8 -c log.showSignature=false \
+      log -1 --format=%B "$commit" >"$tmp/message" </dev/null; then
       refuse "could not read the message of commit $commit."
       continue
     fi
@@ -77,38 +117,138 @@ check_commits() {
   done <"$tmp/commits"
 }
 
-# check_main <sha>: the signatures on main after the baseline.
-check_main() {
-  if [ ! -f "$baseline_file" ]; then
-    refuse ".githooks/signed-baseline is missing. Restore it: empty until signing works, then the baseline commit."
-    return
+# check_tags <object>: when it is an annotated tag, its message and those of the
+# tags it points at go through commit-msg. rev-list (check_commits) sees only the
+# commits underneath.
+check_tags() {
+  obj=$1
+  while :; do
+    if ! kind=$(git cat-file -t "$obj" </dev/null); then
+      refuse "could not read the type of $obj."
+      return
+    fi
+    if [ "$kind" != tag ]; then
+      return
+    fi
+    if ! git cat-file tag "$obj" >"$tmp/tag" </dev/null ||
+      ! sed '1,/^$/d' "$tmp/tag" >"$tmp/tag-message"; then
+      refuse "could not read tag $obj."
+      return
+    fi
+    if ! sh "$hooks_dir/commit-msg" "$tmp/tag-message" </dev/null; then
+      refuse "tag $obj: its message was refused (see above)."
+    fi
+    obj=$(sed -n '1s/^object //p' "$tmp/tag")
+    if ! is_hex "$obj"; then
+      refuse "could not read what a tag points at."
+      return
+    fi
+  done
+}
+
+# baseline_in <commit>: prints the hash in that commit's .githooks/signed-baseline,
+# without comments, blanks or line ends, in lower case ('' when there is none).
+# Returns 2 when the commit has no such file, and 1 when it can't be read.
+baseline_in() {
+  if ! entry=$(git ls-tree --format='%(objectmode) %(objectname)' "$1" \
+    -- .githooks/signed-baseline </dev/null); then
+    return 1
   fi
-  base=$(sed 's/#.*//' "$baseline_file" | tr -d ' \t\r\n' | tr 'A-F' 'a-f')
+  case $entry in
+    '') return 2 ;;
+    '100644 '* | '100755 '*) ;;
+    *) return 1 ;;
+  esac
+  if ! git cat-file blob "${entry#* }" >"$tmp/baseline" </dev/null ||
+    ! sed 's/#.*//' "$tmp/baseline" >"$tmp/baseline-text" ||
+    ! tr -d ' \t\r\n' <"$tmp/baseline-text" >"$tmp/baseline-flat" ||
+    ! tr 'A-F' 'a-f' <"$tmp/baseline-flat"; then
+    return 1
+  fi
+}
+
+# valid_baseline <hash> <where> <main being pushed>: refuses unless the hash is
+# one full commit hash, of a commit here, that the main being pushed contains.
+valid_baseline() {
+  if ! is_hex "$1" || { [ ${#1} -ne 40 ] && [ ${#1} -ne 64 ]; }; then
+    refuse ".githooks/signed-baseline on $2 must hold one full commit hash."
+    return 1
+  fi
+  if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+    refuse "the baseline commit $1 on $2 is not in this repository. Fetch it first."
+    return 1
+  fi
+  if ! git merge-base --is-ancestor "$1" "$3" </dev/null; then
+    refuse "the main being pushed does not contain the baseline commit $1 on $2."
+    return 1
+  fi
+  return 0
+}
+
+# check_main <local sha> <remote sha>: the signatures on main after the baseline.
+check_main() {
+  published=
+  if ! is_zero "$2"; then
+    if ! git cat-file -e "$2^{commit}" 2>/dev/null; then
+      refuse "the remote's main ($2) is not in this repository, so its baseline can't be read. Fetch first: git fetch"
+      return
+    fi
+    published=$(baseline_in "$2")
+    case $? in
+      0 | 2) ;;
+      *)
+        refuse "could not read .githooks/signed-baseline on the remote's main."
+        return
+        ;;
+    esac
+  fi
+  pushed=$(baseline_in "$1")
+  case $? in
+    0) ;;
+    2)
+      if [ -z "$published" ]; then
+        refuse ".githooks/signed-baseline is missing from the main being pushed. Restore it: empty until signing works, then the baseline commit."
+        return
+      fi
+      ;;
+    *)
+      refuse "could not read .githooks/signed-baseline in the main being pushed."
+      return
+      ;;
+  esac
+  if [ -n "$published" ]; then
+    valid_baseline "$published" "the remote's main" "$1" || return
+  fi
+  if [ -n "$pushed" ] && [ "$pushed" != "$published" ]; then
+    valid_baseline "$pushed" "the main being pushed" "$1" || return
+  fi
+  # A baseline the remote already has wins, so changing it takes a signed commit.
+  base=${published:-$pushed}
   if [ -z "$base" ]; then
     echo "pre-push: warning: .githooks/signed-baseline is empty, so signatures on main are not checked yet. Set it once signing works (PLAN section 10)." >&2
     return
   fi
-  if ! is_hex "$base" || { [ ${#base} -ne 40 ] && [ ${#base} -ne 64 ]; }; then
-    refuse ".githooks/signed-baseline must hold one full commit hash."
-    return
-  fi
-  if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-    refuse "the baseline commit $base is not in this repository. Fetch it first."
-    return
-  fi
-  if ! git merge-base --is-ancestor "$base" "$1" </dev/null; then
-    refuse "the main being pushed does not contain the baseline commit $base."
-    return
-  fi
-  if ! git -c log.showSignature=false log --first-parent --format='%G? %h %s' \
+  # The programs that verify signatures are pinned, so the repository's config can't
+  # swap in one that vouches for anything.
+  if ! git -c gpg.ssh.program=ssh-keygen -c gpg.program=gpg -c gpg.x509.program=gpgsm \
+    -c log.showSignature=false log --first-parent --format='%G? %h %s' \
     "$base..$1" >"$tmp/signatures" 2>/dev/null </dev/null; then
     refuse "could not read the signatures on main."
     return
   fi
-  unsigned=$(grep -v '^G ' "$tmp/signatures")
-  if [ -n "$unsigned" ]; then
+  # grep exits 1 when every line is a good signature, and 2 when it fails, so a
+  # failure can't pass for "all signed".
+  grep -v '^G ' "$tmp/signatures" >"$tmp/unsigned"
+  case $? in
+    0 | 1) ;;
+    *)
+      refuse "could not check the signatures on main."
+      return
+      ;;
+  esac
+  if [ -s "$tmp/unsigned" ]; then
     refuse "every first-parent commit on main after the baseline needs a good signature (%G? = G). These don't have one:"
-    printf '%s\n' "$unsigned" | sed 's/^/    /' >&2
+    sed 's/^/    /' "$tmp/unsigned" >&2
     if [ -z "$(git config --get gpg.ssh.allowedSignersFile)" ]; then
       echo "    (gpg.ssh.allowedSignersFile is not set, so git cannot check SSH signatures.)" >&2
     fi
@@ -132,15 +272,20 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     continue
   fi
 
-  # The outgoing commits: those after the remote's commit when it is known here,
-  # otherwise those that no remote-tracking branch has.
-  if ! is_zero "$remote_sha" && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    check_commits "$remote_sha..$local_sha"
-    log_opts="$remote_sha..$local_sha"
-  else
-    check_commits "$local_sha" --not --remotes
-    log_opts="$local_sha --not --remotes"
+  if ! git rev-parse --verify -q "$local_sha^{commit}" >/dev/null </dev/null; then
+    kind=$(git cat-file -t "$local_sha" 2>/dev/null) || kind="missing object"
+    refuse "$local_ref points at a $kind, not a commit or a tag of one, so it can't be checked. It was not pushed."
+    continue
   fi
+  check_tags "$local_sha"
+
+  # The outgoing commits: those not reachable from anything the remote has.
+  if ! { printf '%s\n' "$local_sha" && cat "$tmp/published"; } >"$tmp/range" ||
+    ! log_opts=$(paste -s -d ' ' "$tmp/range"); then
+    refuse "could not work out the outgoing commits for $remote_ref."
+    continue
+  fi
+  check_commits "$tmp/range"
 
   if [ "$have_gitleaks" = yes ]; then
     if ! gitleaks git --log-opts="$log_opts" --redact --no-banner --verbose </dev/null; then
@@ -149,7 +294,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 
   if [ "$is_main" = yes ]; then
-    check_main "$local_sha"
+    check_main "$local_sha" "$remote_sha"
   fi
 done
 
