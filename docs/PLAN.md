@@ -3,8 +3,8 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15. Phase 1 runs into Nov 23–29 (section 9). Next step: signing and the accounts, with the Phase 1 repo work alongside.
-**Last updated:** 2026-11-22
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15. Phase 1 runs into Nov 23–29 (section 9). The server was reinstalled on 2026-12-11. Next step: signing and the accounts, with the Phase 1 repo work alongside.
+**Last updated:** 2026-12-11
 
 ---
 
@@ -241,7 +241,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 
 ### Phase 1: Floor, server baseline and the first deployed app (Nov 16–22, running into Nov 23–29)
 > **2026-11-22:** Phase 1 didn't start in its week, so it runs into Nov 23–29. The repo-side pieces (scripts, units, `policy/`, the deploy service) are built on Windows alongside the reinstall. The "if behind" order above applies.
-- [ ] **Reinstall** with `docs/runbooks/reinstall-server.md`. This covers:
+- [x] **Reinstall** with `docs/runbooks/reinstall-server.md` *(done 2026-12-11)*. This covers:
   - the Secure Boot check and shim hold before the first upgrade
   - the emergency console drop-ins and their test
   - SSH keys and the host-key check
@@ -321,7 +321,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] Power watcher (Target), with its 7 drills (`design/power.md`)
 - [ ] Claude-written handoff summary
 - [ ] More evals and a written trade-off summary (LO 13)
-- [ ] D-10: decide on Secure Boot if the 2023 certificate never arrived
+- [x] D-10: decide on Secure Boot if the 2023 certificate never arrived *(not needed: it arrived with BIOS 1.62 on 2026-12-11)*
 - [ ] **Final log entry; final card (title, link, 3–5 sentence reflection) and Canvas by Sun Dec 13, 11:59 PM**
 - [ ] As time allows:
   - anything open from earlier phases
@@ -433,7 +433,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [x] **D-9: plan structure.** This plan plus `docs/design/`
 - [ ] **D-4: remote access.** Tailscale (optional; decide before any trip)
 - [ ] **D-5: household data encryption** (before any household data). Default: a separate LUKS volume unlocked by hand. Alternatives: TPM with a signed UKI, or TPM + PIN
-- [ ] **D-10: Secure Boot if "Microsoft UEFI CA 2023" never arrives** (decide by Dec 13). Keep the shim hold, or turn Secure Boot off
+- [x] **D-10: Secure Boot if "Microsoft UEFI CA 2023" never arrives.** Not needed: BIOS 1.62 added the certificate on 2026-12-11, and the shim hold is off
 - [ ] Domain name
 - [ ] Which solo project goes first (e.g. Focusqueue; it must need no schema changes during the course)
 - [ ] Claude model, chosen by evals

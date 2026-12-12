@@ -2,7 +2,7 @@
 
 A running record of what I asked the chat AI for and what changed.
 
-**Chat AI used:** Claude, in Claude Code inside VS Code.
+**Chat AI used:** Claude, in Claude Code inside VS Code, and in the Claude app.
 
 ---
 
@@ -141,3 +141,38 @@ After committing entry 3's piece and merging it into `develop`, I asked Claude C
 **Next:**
 
 - Phase 1, starting with `host/setup/`, after recording the self-hostable decision in PLAN §1 and §11.
+
+## 5. Server reinstall (Claude app, 2026-12-11)
+
+**Asked:**
+
+I asked Claude, in the Claude app with access to this repo, to walk me through `docs/runbooks/reinstall-server.md` from the top, saying at each step whether it happens on Windows or on the ThinkPad, and to answer my questions on the way. At the end I asked for this entry and the doc updates below, for me to review and commit.
+
+**What came back / what changed:**
+
+- **Before the wipe:** the Thunderbolt controller was on NVM 14, below Lenovo's minimum of 20 for the T480s, where older firmware can stop USB-C charging. Debian 13's fwupd failed with a version-format error. The trixie-backports fwupd, with Thunderbolt BIOS Assist Mode disabled, updated it to 20.00.
+- **The install:**
+  - Debian 13.8 netinst, checked against `SHA512SUMS` and written in DD mode;
+  - headless, with only "SSH server" and "standard system utilities";
+  - unencrypted LVM: root 284.8 GB and swap 15.2 GB, 300 GB in all, with about 600 GiB free in `nightshift-vg` and a 1 GB `/boot`;
+  - the root account locked, and my user with sudo.
+- **Secure Boot:** on. The 2023 certificate was missing at first, so the shim packages were held before the first upgrade.
+- **Emergency console:** the `SYSTEMD_SULOGIN_FORCE` drop-ins are in place, and `systemd.unit=emergency.target` from GRUB gives a root shell.
+- **SSH:**
+  - a dedicated, passphrase-protected key from Windows, kept out of ssh-agent;
+  - the host key's fingerprint checked on the first connection;
+  - key logins only, for my user only. Password and root logins are refused.
+- **Address:** reserved on the router for the server's wired port.
+- **Firmware, through fwupd by hand:**
+  - BIOS 1.62, and a dbx update that revokes the boot loader behind CVE-2024-7344;
+  - after Restore Factory Keys and re-applying dbx, the db holds "Microsoft UEFI CA 2023". The shim hold was removed, the system upgraded, and Secure Boot is still enabled after a reboot. D-10 isn't needed.
+- **BIOS:** supervisor password, Power On with AC Attach, Secure Boot, VT-d, and Thunderbolt BIOS Assist Mode off; then, at the end, Boot Order Lock, the F12 menu off, and bottom cover tamper detection.
+- **Docs:**
+  - the runbook: the Thunderbolt firmware check and the backports fwupd in step 9, the Assist Mode setting, the lid warning, the `SHA512SUMS` file name, a warning about the desktop task, a one-line way to write the SSH config, the Restore Factory Keys caution, and corrected volume sizes;
+  - `host-ops.md`: the Thunderbolt firmware, the Assist Mode setting, and LVFS carrying T480s BIOS updates;
+  - `PLAN.md`: the reinstall and D-10 ticked.
+
+**Next:**
+
+- Phase 1 `host/setup/` basics on the server, starting with logind so the lid can close, then ufw, unattended-upgrades, TLP, a static IP matching the reservation, and the rest.
+- Signing and the accounts.

@@ -61,8 +61,10 @@ See `docs/decisions/0002-disk-encryption.md`.
 1. Hold the shim packages: `sudo apt-mark hold shim-signed shim-helpers-amd64-signed`. A dpkg hold blocks manual apt runs and unattended-upgrades alike.
 2. The daily check writes `nightshift_shim_hold_pending`: 1 when a held package has a newer version, which adds a "Needs you" line.
 3. Try a firmware fix by hand: `sudo fwupdmgr security`, then apply any db, KEK or dbx update fwupd offers. After a BIOS update, use ThinkPad Setup → Security → Secure Boot → **Restore Factory Keys**, then re-apply dbx.
-4. LVFS lists only ME and EC firmware for the T480s, so the certificate may never arrive that way.
+4. LVFS does carry T480s BIOS updates: BIOS 1.62, applied on 2026-12-11 and followed by Restore Factory Keys, added the 2023 CA to db. This server has had no shim hold since.
 5. If it never arrives, decide by **Dec 13** between keeping the hold and turning Secure Boot off (D-10). A permanent hold also blocks shim security fixes.
+
+**Thunderbolt firmware:** Lenovo's minimum for the T480s is NVM 20, because older firmware can damage the controller over time and stop USB-C charging. Check it with `fwupdmgr get-devices`. Debian 13's fwupd can't flash it, so use the trixie-backports fwupd, with Thunderbolt BIOS Assist Mode disabled and never `--force` (steps in `docs/runbooks/reinstall-server.md`, step 9). This server has run 20.00 since 2026-12-11.
 
 **Firmware updates are done by hand only, when I'm home.** Never from a script or timer.
 
@@ -73,6 +75,7 @@ See `docs/decisions/0002-disk-encryption.md`.
 - **Power On with AC Attach:** Enabled.
 - **Intel AMT:** Disabled, if present.
 - **Intel VT-d:** Enabled. Then confirm `/sys/bus/thunderbolt/devices/domain0/iommu_dma_protection` reads 1.
+- **Thunderbolt BIOS Assist Mode:** Disabled. Linux drives the controller itself, and fwupd needs it off to flash the Thunderbolt firmware.
 - **Set these last, after the install:**
   - Boot Order Lock: Enabled.
   - F12 boot menu: Disabled.

@@ -16,6 +16,7 @@ Everything else (firewall, Docker, TLP and so on) is Phase 1 in `docs/PLAN.md`.
 ## What you need
 
 - The T480s and its charger. Keep the charger plugged in the whole time.
+- Keep the lid open until Phase 1 sets `HandleLidSwitch=ignore` (`docs/design/host-ops.md`). Debian suspends on lid close by default, even with no desktop.
 - An **Ethernet cable**, plugged into the T480s's **built-in RJ-45 port** and your router. No adapter is needed.
 - A USB stick of 2 GB or more. It will be erased.
 - Your Windows laptop, with [Rufus](https://rufus.ie) installed.
@@ -25,7 +26,7 @@ Everything else (firewall, Docker, TLP and so on) is Phase 1 in `docs/PLAN.md`.
 
 ## 1. Download and check the installer (Windows)
 
-1. Go to <https://www.debian.org/download> and download the Debian 13 **netinst** image for 64-bit PC (`debian-13.x.y-amd64-netinst.iso`). Save `SHA512SUMS` (linked on the same page) next to it.
+1. Go to <https://www.debian.org/download> and download the Debian 13 **netinst** image for 64-bit PC (`debian-13.x.y-amd64-netinst.iso`). Save `SHA512SUMS` (linked on the same page) next to it, named exactly `SHA512SUMS`, not `SHA512SUMS.txt`. Or fetch both from `https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/` with `curl.exe -L -O <url>`.
 2. In PowerShell, in that folder, check the hash:
    ```powershell
    $iso = @(Get-ChildItem .\debian-13.*-amd64-netinst.iso)
@@ -52,6 +53,7 @@ Power on and press **F1** to open ThinkPad Setup. If you miss it, press Enter at
 | Security → Secure Boot | **Secure Boot: On** (leave it on) | Debian boots with it, and it stops unsigned kernel modules from loading. |
 | Security → Password | **Supervisor Password:** set one and store it in your password manager | Stops anyone at the keyboard from changing BIOS settings. |
 | Security → Virtualization | **Intel VT-d: Enabled** | Protects against Thunderbolt and other DMA attacks. |
+| Config → Thunderbolt 3 | **Thunderbolt BIOS Assist Mode: Disabled** | Linux drives the controller itself, and fwupd needs it off to update the Thunderbolt firmware (step 9). |
 | Config or Security tab | **Intel AMT: Disabled**, if you see it (vPro models only) | AMT allows remote control over the wired network. |
 
 > **Warning:** on ThinkPads, a lost supervisor password can't be reset without replacing the system board. Save it before you press F10.
@@ -84,7 +86,7 @@ Power on and press **F1** to open ThinkPad Setup. If you miss it, press Enter at
    3. Scheme: **All files in one partition**.
    4. Confirm removing the old LVM and partitions. This erases the old encrypted system.
    5. **"Amount of volume group to use for guided partitioning":** type `300 GB`.
-   6. On the overview, check that **root** is about 300 GB (minus swap), not the whole disk. If it took the whole disk, go back and re-enter the amount.
+   6. On the overview, check that **root** and **swap_1** together come to about 300 GB (284.8 + 15.2 GB on this laptop), not the whole disk. If it took the whole disk, go back and re-enter the amount.
    7. **Finish partitioning and write changes to disk → Yes.**
 5. **Package manager:** no extra media; mirror country United States, `deb.debian.org`; leave the proxy blank.
 6. **Popularity contest:** No.
@@ -92,6 +94,7 @@ Power on and press **F1** to open ThinkPad Setup. If you miss it, press Enter at
    - **Uncheck** "Debian desktop environment" and "GNOME".
    - **Check** "SSH server" and "standard system utilities".
    - In the text installer, Space toggles an item and Tab moves to Continue.
+   - Check the whole list before Continue. If a desktop gets installed by mistake, reinstall rather than remove it: a desktop leaves NetworkManager and the graphical target behind, and Phase 1 expects `/etc/network/interfaces`.
 8. When the installation is complete, remove the USB stick and let it reboot.
 
 ---
@@ -102,7 +105,7 @@ Log in at the console, then run:
 
 ```bash
 ip -br addr              # note the wired IP address
-sudo lvs                 # root about 279 GiB (300 GB), plus swap_1
+sudo lvs                 # root + swap_1 about 279 GiB (300 GB); with 24 GB RAM, ~265 + ~14
 sudo vgs                 # VFree about 600+ GiB (the volume group is nightshift-vg)
 df -h /boot              # about 1 GB
 mokutil --sb-state       # "SecureBoot enabled"
@@ -174,6 +177,12 @@ Host nightshift
     IdentitiesOnly yes
 ```
 
+To write it in one line (PowerShell may run a pasted block one line at a time, and Notepad can save a new file as `config.txt`):
+
+```powershell
+Add-Content -Encoding ascii -Path "$env:USERPROFILE\.ssh\config" -Value "", "Host nightshift", "    HostName <server-ip>", "    User <your-user>", "    IdentityFile ~/.ssh/nightshift_ed25519", "    IdentitiesOnly yes"
+```
+
 ```powershell
 # 2. Forget any old host key for that address (the reinstall changed it)
 ssh-keygen -R <server-ip>
@@ -234,14 +243,25 @@ sudo fwupdmgr security      # look at the "UEFI db" line
 ```
 
 1. **Apply what's offered:** if `get-updates` lists anything (system firmware, or a Secure Boot db, KEK or dbx update), run `sudo fwupdmgr update` with the charger plugged in. It may reboot to flash; don't interrupt it.
-   - LVFS may only have management-engine and embedded-controller firmware for the T480s. Lenovo's support site may have a newer BIOS.
-2. **After a BIOS update,** Lenovo's process on other ThinkPads is: go to ThinkPad Setup → **Security → Secure Boot → Restore Factory Keys**, save, then boot Debian and run `sudo fwupdmgr update` again to re-apply the revocation list (dbx).
+   - On 2026-12-11, LVFS offered BIOS 1.62 and a dbx update for the T480s. Lenovo's support site may still have a newer BIOS than LVFS.
+2. **After a BIOS update,** go to ThinkPad Setup → **Security → Secure Boot → Restore Factory Keys** (not "Reset to Setup Mode" or "Clear All Secure Boot Keys"), check that Secure Boot is still On, save, then boot Debian and run `sudo fwupdmgr update` again to re-apply the revocation list (dbx).
 3. **Check again:**
    ```bash
    sudo mokutil --db | grep -F 'Microsoft UEFI CA 2023'
    ```
    - **Now present:** remove the hold with `sudo apt-mark unhold shim-signed shim-helpers-amd64-signed`, then `sudo apt full-upgrade`.
    - **Still missing:** keep the hold, write it in `LOG.md`, and settle decision D-10 by Dec 13.
+4. **Thunderbolt firmware.** `fwupdmgr get-devices` lists the **Thunderbolt host controller**. Lenovo's minimum for the T480s is NVM **20**: older firmware can damage the controller over time and stop USB-C charging (Lenovo advisory HT508988). If it's lower:
+   - Check that ThinkPad Setup → Config → Thunderbolt 3 → **Thunderbolt BIOS Assist Mode** is **Disabled** (step 2).
+   - Debian 13's fwupd fails here with `release version format 'pair' but no device version format` (Debian bug #1008185). Install fwupd from trixie-backports first:
+     ```bash
+     echo 'deb http://deb.debian.org/debian trixie-backports main' | sudo tee /etc/apt/sources.list.d/backports.list
+     sudo apt update && sudo apt install -t trixie-backports fwupd
+     sudo systemctl restart fwupd
+     fwupdmgr --version       # client and daemon 2.0.12 or newer
+     ```
+   - Update only that device, and **never with `--force`**: `sudo fwupdmgr update <device-id>`. If it asks for a reboot or shutdown, do it, then check that `fwupdmgr get-devices` shows 20.00.
+   - This server went from 14.00 to 20.00 on 2026-12-11, before the reinstall.
 
 ---
 
@@ -265,7 +285,7 @@ Add a `LOG.md` entry with:
 - the date;
 - the root and free sizes, and `/boot`;
 - the Secure Boot result, and whether the shim hold is on;
-- the BIOS version (`sudo dmidecode -s bios-version`).
+- the BIOS version (`sudo dmidecode -s bios-version`) and the Thunderbolt firmware version (`fwupdmgr get-devices`).
 
 The repo is public: keep the server's IP and MAC addresses, the SSH fingerprint and the serial number out of the log (PLAN section 10, "Public repo hygiene").
 Then continue with **Phase 1** in `docs/PLAN.md`.
@@ -298,3 +318,6 @@ Then continue with **Phase 1** in `docs/PLAN.md`.
 - Lenovo PSREF, ThinkPad T480s (built-in RJ-45): https://psref.lenovo.com/syspool/Sys/PDF/ThinkPad/ThinkPad_T480s/ThinkPad_T480s_Spec.PDF
 - Lenovo, Secure Boot and Restore Factory Keys: https://support.lenovo.com/solutions/HT509044
 - ThinkPad "Power On with AC Attach" (T470 user guide, same BIOS family): https://www.manualslib.com/manual/2715242/Thinkpad-T470.html?page=91
+- Lenovo, critical Thunderbolt firmware updates (T480s minimum NVM 20): https://support.lenovo.com/us/en/solutions/ht508988-critical-intel-thunderbolt-software-and-firmware-updates-thinkpad
+- Debian bug #1008185, fwupd and ThinkPad Thunderbolt firmware: https://bugs.debian.org/1008185
+- fwupd wiki, Thunderbolt BIOS Assist Mode and never forcing: https://github.com/fwupd/fwupd/wiki/Thunderbolt:-Validation-failed-or-unknown-device
