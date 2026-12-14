@@ -176,3 +176,40 @@ I asked Claude, in the Claude app with access to this repo, to walk me through `
 
 - Phase 1 `host/setup/` basics on the server, starting with logind so the lid can close, then ufw, unattended-upgrades, TLP, a static IP matching the reservation, and the rest.
 - Signing and the accounts.
+
+## 6. Course wrap-up (Claude Code, 2026-12-13)
+
+**Asked:**
+
+On the night of the course's final submission, I asked Claude Code to bring the README, the plan and this log up to date. It was docs only, with a plan shown before any file was written. The README was to keep its description of what Nightshift is meant to do, but say plainly that most of it isn't running yet. The plan was to gain the second deliverable, a demo video due Dec 16, and a short demo slice to build first for it. From the options offered, I chose to fold the slice's dependencies on signing and the LAN block into its list, and I confirmed the Nov 29 and Dec 6 submissions so they could be ticked.
+
+**What came back / what changed:**
+
+- **Where the project stands on Dec 13:**
+  - **Built over the course:**
+    - the plan and nine design documents, reviewed three times;
+    - two decision records, on the deploy model and on dropping disk encryption;
+    - three runbooks: reinstalling the server, a stolen laptop, and a compromised workstation;
+    - the git hooks and their test suite (entries 1 and 3);
+    - the reinstalled, hardened server (entry 5).
+  - **Not built yet:** the services. No Nightshift service runs on the server. Phase 1 stopped after the reinstall, and nothing from Phases 2 to 4 is built.
+- **Signing (Phase 0) is still open.** `.githooks/signed-baseline` is empty, so `pre-push` only warns about unsigned commits on `main`. Tonight's `develop` → `main` release goes out unsigned, as the scaffold release did on 2026-11-15.
+- **`README.md`:** the intro now says Nightshift is designed to do what it describes. A "Status (2026-12-13)" section under it lists what's built, what isn't, and what's in progress for Dec 16, with links to PLAN section 9 and this log.
+- **`docs/PLAN.md`:**
+  - the status line and the date;
+  - section 2: the demo video, its own Canvas assignment, due Wed Dec 16. It runs 60–120 seconds, checked with `ffprobe`, and has captions or on-screen text. It's made by a script in `demo/`, committed as an `.mp4` and linked from the Artifact 5 card, and the screenshot rule applies to every frame;
+  - section 9:
+    - a note that the course ends today, and that the open items continue in the existing priority order;
+    - a "Demo slice (Dec 14–16)" list at the top. Signing comes before the server's second update, because `nightshift-update` installs only signed releases, and the LAN block goes in with Docker, which won't start without it;
+    - the Nov 29 and Dec 6 submissions and the final log entry ticked. The final card and Canvas stay open until they're submitted.
+- **Checked:** the diff against the public repo hygiene rules, before committing.
+
+**Next:**
+
+- The demo slice for Dec 16, in order:
+  - signing, the `host/setup/` basics and `nightshift-update`, then the LAN block and Docker;
+  - a monitoring mini-stack with one real alert;
+  - the on-call agent on Windows against synthetic alerts, posting to Discord;
+  - the server's Alertmanager reaching the agent, as a stretch;
+  - the video.
+- Then the "After Dec 13" order in PLAN section 9, starting with the open Floor and Target items.

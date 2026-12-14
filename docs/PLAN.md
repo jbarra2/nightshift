@@ -3,8 +3,8 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15. Phase 1 runs into Nov 23–29 (section 9). The server was reinstalled on 2026-12-11. Next step: signing and the accounts, with the Phase 1 repo work alongside.
-**Last updated:** 2026-12-11
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Next: the demo slice for the Dec 16 video (section 9), then the open items in section 9's priority order.
+**Last updated:** 2026-12-13
 
 ---
 
@@ -29,6 +29,12 @@ Turn a spare ThinkPad into a server that:
 - **Assignment:** TCSS 490 Artifact 5, "The Moonshot." It takes 40–60 hours over five weeks and is graded on a genuine attempt.
 - **Weekly portfolio submissions** (end of Weeks 6–9): my portfolio link, with the Artifact 5 card updated, on **Sun Nov 15, Nov 22, Nov 29 and Dec 6**.
 - **Due:** Sun Dec 13, 11:59 PM. The final card needs a title, a link and a short reflection.
+- **Demo video:** a second deliverable, its own Canvas assignment, due **Wed Dec 16, 11:59 PM**. It must:
+  - run 60–120 seconds, strictly, checked with `ffprobe`;
+  - have captions or on-screen text;
+  - be made by a script that Claude Code writes in `demo/`;
+  - be committed as an `.mp4` and linked from the Artifact 5 card;
+  - follow section 10's screenshot rule in every frame.
 - **What "complete" means:** a genuine attempt, a repo with **a log of plans and changes** (`LOG.md`), and the card on my portfolio.
 
 | Outcome | Evidence |
@@ -214,6 +220,17 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 > **Never move:** budgets, audit tables, secret handling, the network rules and LAN block, the compose policy, backups with a restore test, the critical timer and shutdown hook, the weekly submissions.
 > **Before any trip:** set `AUTO_REBOOT=false` in `/etc/nightshift/maintenance.conf`. Travel dates stay out of this public repo.
 
+> **2026-12-13:** The course ends today. The demo slice below comes first. The open Phase 1–4 items then continue after it in the existing priority order: the "If behind" moves above, then "After Dec 13".
+
+### Demo slice (Dec 14–16)
+> Built first, for the demo video (section 2). Signing (Phase 0) comes before the server's second update, because `nightshift-update` installs only signed releases after its hand-checked seed (`design/host-ops.md`). Item 3 needs the Discord and Anthropic accounts from Phase 0.
+
+1. [ ] Phase 1 `host/setup/` basics and `nightshift-update` on the server, then the LAN block and Docker. Docker won't start without the LAN block (`design/network.md`).
+2. [ ] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert, such as stopping `chaos-target`.
+3. [ ] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord.
+4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
+5. [ ] The demo video (section 2).
+
 ### Phase 0: Scaffold (Nov 14–15)
 - [x] Create the public repo `nightshift`, with `.gitattributes`, `.gitignore` and `.env.example` before the first real commit
 - [x] `.claude/settings.json`, `.githooks/commit-msg`, then `git config core.hooksPath .githooks`
@@ -297,7 +314,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] The quarantine timer and `ConfigDrift`
 - [ ] Loki and Alloy, with opt-in logs and their socket proxy *(Target, if ahead)*
 - [ ] Start the on-call agent on Windows, against saved sample Alertmanager payloads
-- [ ] **Submit Sun Nov 29**
+- [x] **Submit Sun Nov 29**
 - **Done when:**
   - every rule has fired in a test;
   - each dead man's switch emails me in its drill;
@@ -314,7 +331,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] Morning handoff (template version)
 - [ ] `evals/`: each scenario × several runs
 - [ ] **Sat Dec 5: freeze.** Sun Dec 6: README screenshots
-- [ ] **Submit Sun Dec 6**
+- [x] **Submit Sun Dec 6**
 - **Done when:** chaos scenarios 1 and 3 each produce a correct diagnosis with a sensible proposed action in Discord, 3 times out of 3, within 4 minutes of the break.
 
 ### Phase 4: Finish and next tier (Dec 7–13)
@@ -322,7 +339,8 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] Claude-written handoff summary
 - [ ] More evals and a written trade-off summary (LO 13)
 - [x] D-10: decide on Secure Boot if the 2023 certificate never arrived *(not needed: it arrived with BIOS 1.62 on 2026-12-11)*
-- [ ] **Final log entry; final card (title, link, 3–5 sentence reflection) and Canvas by Sun Dec 13, 11:59 PM**
+- [x] **Final log entry** *(entry 6, 2026-12-13)*
+- [ ] **Final card (title, link, 3–5 sentence reflection) and Canvas by Sun Dec 13, 11:59 PM**
 - [ ] As time allows:
   - anything open from earlier phases
   - build provenance
