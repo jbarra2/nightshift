@@ -181,7 +181,7 @@ I asked Claude, in the Claude app with access to this repo, to walk me through `
 
 **Asked:**
 
-On the night of the course's final submission, I asked Claude Code to bring the README, the plan and this log up to date. It was docs only, with a plan shown before any file was written. The README was to keep its description of what Nightshift is meant to do, but say plainly that most of it isn't running yet. The plan was to gain the second deliverable, a demo video due Dec 16, and a short demo slice to build first for it. From the options offered, I chose to fold the slice's dependencies on signing and the LAN block into its list, and I confirmed the Nov 29 and Dec 6 submissions so they could be ticked.
+On the night of the course's final submission, I asked Claude Code to bring the README, the plan and this log up to date. It was docs only, with a plan shown before any file was written. The README was to keep its description of what Nightshift is meant to do, but say plainly that most of it isn't running yet. The plan was to gain the second deliverable, a demo video due Dec 16, and a short demo slice to build first for it. From the options offered, I chose to fold the slice's dependencies on signing and the LAN block into its list, and I confirmed the Nov 29 and Dec 6 submissions so they could be ticked. When gitleaks then stopped the release merge, I also asked for the flagged value in a hook test to be fixed without an allowlist, the one change outside the docs.
 
 **What came back / what changed:**
 
@@ -203,6 +203,7 @@ On the night of the course's final submission, I asked Claude Code to bring the 
     - a "Demo slice (Dec 14–16)" list at the top. Signing comes before the server's second update, because `nightshift-update` installs only signed releases, and the LAN block goes in with Docker, which won't start without it;
     - the Nov 29 and Dec 6 submissions and the final log entry ticked. The final card and Canvas stay open until they're submitted.
 - **Checked:** the diff against the public repo hygiene rules, before committing.
+- **The release scan:** the first run of a real gitleaks (8.30.1) over the hook work stopped tonight's release merge on a made-up GPG key ID in a hook test. The test's fake signing program ignores that value, so it's now `FAKEKEYID`, which gitleaks passes. Nothing was allowlisted.
 
 **Next:**
 

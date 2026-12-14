@@ -728,7 +728,7 @@ for kind in openpgp x509; do
   if [ "$kind" = x509 ]; then armor="SIGNED MESSAGE" key=gpg.x509.program; else
     armor="PGP SIGNATURE" key=gpg.program; fi
   must git reset -q --hard "$pub"
-  FAKE_ARMOR=$armor git -c gpg.format=$kind -c "$key=$fake_gpg" -c user.signingkey=0123456789ABCDEF \
+  FAKE_ARMOR=$armor git -c gpg.format=$kind -c "$key=$fake_gpg" -c user.signingkey=FAKEKEYID \
     commit -q --no-verify --allow-empty -S -m "signed by a fake $kind program" </dev/null ||
     { echo "setup failed: a fake $kind signature" >&2; exit 1; }
   must git config "$key" "$fake_gpg"
