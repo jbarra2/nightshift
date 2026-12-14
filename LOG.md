@@ -2,7 +2,7 @@
 
 A running record of what I asked the chat AI for and what changed.
 
-**Chat AI used:** Claude, in Claude Code inside VS Code.
+**Chat AI used:** Claude, in Claude Code inside VS Code, and in the Claude app.
 
 ---
 
@@ -51,3 +51,166 @@ Nothing was to be committed or installed, and the server was not to be touched. 
 
 - Turn the hooks on, commit, release to `main`, and submit the portfolio card (Nov 15).
 - Phase 0 continues: signing, then the accounts and their lead times.
+
+---
+
+## 2. Week 2 re-plan and the theft runbooks (Claude Code, 2026-11-22)
+
+**Asked:**
+
+At the end of the project's second week, and running behind, I asked for a briefing on where things stood and a game plan, before any work started. Then, before the evening's submission, I asked for:
+- the plan updated to match;
+- this log entry;
+- the two runbooks the plan needs before the first token goes on the server.
+
+From the options offered, I chose the runbooks for tonight and, for the week, a short finish to the scaffold's review before the Phase 1 work.
+
+**What came back / what changed:**
+
+- **The briefing:**
+  - The scaffold from entry 1 was released on 2026-11-15, and the card was submitted that day.
+  - No Phase 1 work happened this week, in the repo or on the server. That puts the project about one phase behind, 21 days before the due date.
+- **The game plan** splits the work by who's needed. I reinstall the server and set up signing and the accounts. At the same time, Claude Code builds the Phase 1 scripts, units, policy and deploy service on Windows.
+- **`docs/PLAN.md`:**
+  - Phase 0's finished items are ticked, with the date each done condition was met. The test secret push, signing and the accounts stay open.
+  - Phase 1 now runs into Nov 23–29.
+  - The status line and section 2 match.
+- **`docs/runbooks/laptop-stolen.md`:** an inventory with a revoke row for every secret, and twelve revocation steps in order, each with a check, plus a practice run.
+- **`docs/runbooks/workstation-compromised.md`:**
+  - cut the workstation off at the server console;
+  - audit `main` and the running apps;
+  - rotate the account sessions;
+  - make new keys on a clean machine.
+- **`docs/design/host-ops.md`** now points to the runbooks for the steps, so each step has one home.
+
+**Next:**
+
+- Practise one revocation from `laptop-stolen.md`.
+- Reinstall the server, then set up signing and the accounts. The backup drive and the domain come first, because they take time to arrive.
+- Claude Code: finish the scaffold's review, then the Phase 1 repo work, starting with `host/setup/`.
+
+## 3. Hook hardening after the scaffold review (Claude Code, 2026-11-23 to 2026-11-25)
+
+**Asked:**
+
+After the scaffold's review, I asked Claude Code to fix its high-severity finding in the git hooks before starting Phase 1, and to fold the medium findings into the same piece. I asked for independent reviews of the result until a round found nothing high or medium, with every fix tested and every protection broken on purpose to prove a test notices. After the fourth round, I chose to fix that round's findings and move on. Along the way I decided that changes to the hooks are mine to commit. I also asked for a note in the plan about an idea for after the course.
+
+**What came back / what changed:**
+
+- **`.githooks/real-history.sh`** (new), used by both hooks. They and gitleaks read the objects git really commits and pushes, and a repository with replace refs or grafts is refused.
+- **`pre-push`:**
+  - outgoing commits are worked out from what the remote holds, asked with `git ls-remote` at push time;
+  - a ref that isn't a commit, or a tag of one, is refused, and so is a shallow clone;
+  - a pushed annotated tag's message, and those of the tags it points at, go through the attribution check;
+  - the signed baseline is read from `main`, the remote's first, never from the working tree;
+  - messages are read as UTF-8, and the programs that verify signatures are pinned;
+  - every step of the path and signature checks is checked for failure, so a failing tool can't pass for a clean result.
+- **`pre-merge-commit`** (new) runs the pre-commit checks on merges. Both hooks run from the top of the working tree.
+- **`test.sh`:** 256 tests, each in a throwaway repository with its own bare remote and its own GnuPG home. They include:
+  - fake signing programs that vouch for anything, each with a control showing it would fool git if nothing were pinned;
+  - a failure at each git step, and at each tool the checks rely on;
+  - edits to never-commit files that are already tracked, also through `git commit -a` and `git commit -- <path>`;
+  - a baseline deleted or emptied by an unsigned commit, and one read from a `main` other than the checkout;
+  - a check that the hooks, and the files they read, are tracked. A setup step that fails stops the run.
+- **Verification:**
+  - every protection was broken on purpose, one at a time, and a test caught each break; where a first run missed one, a test was added and the rerun caught it;
+  - four rounds of independent security and test review, with every high and medium finding in the hooks fixed with a test.
+- **Docs and settings:** `.claude/settings.json` denies `git replace` and pointing a symbolic ref at `main`. `CLAUDE.md` says changes to `.githooks/` are mine to commit. `PLAN.md` §7 and §10, and `.githooks/README.md`, describe the new behaviour.
+- **`PLAN.md`:** the Nov 22 submission is ticked, and a later idea is noted: a pixel-art GUI that shows and manages the agents, a Moonshot follow-up after Dec 13.
+
+**Next:**
+
+- I commit this piece, since it changes the hooks, then merge `feature/hook-hardening` into `develop`.
+- Phase 1, starting with `host/setup/`. I decided nightshift should be installable by others, each running their own copy, so every site-specific value is read from config from the start. That decision goes into PLAN §1 and §11 first.
+
+## 4. Data and backups ignored only at the top of the repo (Claude Code, 2026-11-29)
+
+**Asked:**
+
+After committing entry 3's piece and merging it into `develop`, I asked Claude Code to make the `.gitignore` rules for data and backups apply only at the top of the repo, a change I had decided on earlier, so that the evals' synthetic scenarios can be committed when they arrive.
+
+**What came back / what changed:**
+
+- **`.gitignore`:** `data/` and `backups/` became `/data/` and `/backups/`, and `*.dump` is still ignored everywhere. Before, a folder named `data` or `backups` at any depth was ignored, so files put in one would never have been committed.
+- **`PLAN.md` §7:** the tree line for `.gitignore` matches.
+- **Verification:**
+  - `git check-ignore` on 12 paths, before and after the change: the four nested folders were ignored before and are not now, while the top-level folders, dumps, `private/` and `secrets/` are still ignored;
+  - `sh .githooks/test.sh`: 256 passed;
+  - an independent review found no problems, and nothing in the repo relied on the old patterns.
+
+**Next:**
+
+- Phase 1, starting with `host/setup/`, after recording the self-hostable decision in PLAN §1 and §11.
+
+## 5. Server reinstall (Claude app, 2026-12-11)
+
+**Asked:**
+
+I asked Claude, in the Claude app with access to this repo, to walk me through `docs/runbooks/reinstall-server.md` from the top, saying at each step whether it happens on Windows or on the ThinkPad, and to answer my questions on the way. At the end I asked for this entry and the doc updates below, for me to review and commit.
+
+**What came back / what changed:**
+
+- **Before the wipe:** the Thunderbolt controller was on NVM 14, below Lenovo's minimum of 20 for the T480s, where older firmware can stop USB-C charging. Debian 13's fwupd failed with a version-format error. The trixie-backports fwupd, with Thunderbolt BIOS Assist Mode disabled, updated it to 20.00.
+- **The install:**
+  - Debian 13.8 netinst, checked against `SHA512SUMS` and written in DD mode;
+  - headless, with only "SSH server" and "standard system utilities";
+  - unencrypted LVM: root 284.8 GB and swap 15.2 GB, 300 GB in all, with about 600 GiB free in `nightshift-vg` and a 1 GB `/boot`;
+  - the root account locked, and my user with sudo.
+- **Secure Boot:** on. The 2023 certificate was missing at first, so the shim packages were held before the first upgrade.
+- **Emergency console:** the `SYSTEMD_SULOGIN_FORCE` drop-ins are in place, and `systemd.unit=emergency.target` from GRUB gives a root shell.
+- **SSH:**
+  - a dedicated, passphrase-protected key from Windows, kept out of ssh-agent;
+  - the host key's fingerprint checked on the first connection;
+  - key logins only, for my user only. Password and root logins are refused.
+- **Address:** reserved on the router for the server's wired port.
+- **Firmware, through fwupd by hand:**
+  - BIOS 1.62, and a dbx update that revokes the boot loader behind CVE-2024-7344;
+  - after Restore Factory Keys and re-applying dbx, the db holds "Microsoft UEFI CA 2023". The shim hold was removed, the system upgraded, and Secure Boot is still enabled after a reboot. D-10 isn't needed.
+- **BIOS:** supervisor password, Power On with AC Attach, Secure Boot, VT-d, and Thunderbolt BIOS Assist Mode off; then, at the end, Boot Order Lock, the F12 menu off, and bottom cover tamper detection.
+- **Docs:**
+  - the runbook: the Thunderbolt firmware check and the backports fwupd in step 9, the Assist Mode setting, the lid warning, the `SHA512SUMS` file name, a warning about the desktop task, a one-line way to write the SSH config, the Restore Factory Keys caution, and corrected volume sizes;
+  - `host-ops.md`: the Thunderbolt firmware, the Assist Mode setting, and LVFS carrying T480s BIOS updates;
+  - `PLAN.md`: the reinstall and D-10 ticked.
+
+**Next:**
+
+- Phase 1 `host/setup/` basics on the server, starting with logind so the lid can close, then ufw, unattended-upgrades, TLP, a static IP matching the reservation, and the rest.
+- Signing and the accounts.
+
+## 6. Course wrap-up (Claude Code, 2026-12-13)
+
+**Asked:**
+
+On the night of the course's final submission, I asked Claude Code to bring the README, the plan and this log up to date. It was docs only, with a plan shown before any file was written. The README was to keep its description of what Nightshift is meant to do, but say plainly that most of it isn't running yet. The plan was to gain the second deliverable, a demo video due Dec 16, and a short demo slice to build first for it. From the options offered, I chose to fold the slice's dependencies on signing and the LAN block into its list, and I confirmed the Nov 29 and Dec 6 submissions so they could be ticked. When gitleaks then stopped the release merge, I also asked for the flagged value in a hook test to be fixed without an allowlist, the one change outside the docs.
+
+**What came back / what changed:**
+
+- **Where the project stands on Dec 13:**
+  - **Built over the course:**
+    - the plan and nine design documents, reviewed three times;
+    - two decision records, on the deploy model and on dropping disk encryption;
+    - three runbooks: reinstalling the server, a stolen laptop, and a compromised workstation;
+    - the git hooks and their test suite (entries 1 and 3);
+    - the reinstalled, hardened server (entry 5).
+  - **Not built yet:** the services. No Nightshift service runs on the server. Phase 1 stopped after the reinstall, and nothing from Phases 2 to 4 is built.
+- **Signing (Phase 0) is still open.** `.githooks/signed-baseline` is empty, so `pre-push` only warns about unsigned commits on `main`. Tonight's `develop` → `main` release goes out unsigned, as the scaffold release did on 2026-11-15.
+- **`README.md`:** the intro now says Nightshift is designed to do what it describes. A "Status (2026-12-13)" section under it lists what's built, what isn't, and what's in progress for Dec 16, with links to PLAN section 9 and this log.
+- **`docs/PLAN.md`:**
+  - the status line and the date;
+  - section 2: the demo video, its own Canvas assignment, due Wed Dec 16. It runs 60–120 seconds, checked with `ffprobe`, and has captions or on-screen text. It's made by a script in `demo/`, committed as an `.mp4` and linked from the Artifact 5 card, and the screenshot rule applies to every frame;
+  - section 9:
+    - a note that the course ends today, and that the open items continue in the existing priority order;
+    - a "Demo slice (Dec 14–16)" list at the top. Signing comes before the server's second update, because `nightshift-update` installs only signed releases, and the LAN block goes in with Docker, which won't start without it;
+    - the Nov 29 and Dec 6 submissions and the final log entry ticked. The final card and Canvas stay open until they're submitted.
+- **Checked:** the diff against the public repo hygiene rules, before committing.
+- **The release scan:** the first run of a real gitleaks (8.30.1) over the hook work stopped tonight's release merge on a made-up GPG key ID in a hook test. The test's fake signing program ignores that value, so it's now `FAKEKEYID`, which gitleaks passes. Nothing was allowlisted.
+
+**Next:**
+
+- The demo slice for Dec 16, in order:
+  - signing, the `host/setup/` basics and `nightshift-update`, then the LAN block and Docker;
+  - a monitoring mini-stack with one real alert;
+  - the on-call agent on Windows against synthetic alerts, posting to Discord;
+  - the server's Alertmanager reaching the agent, as a stretch;
+  - the video.
+- Then the "After Dec 13" order in PLAN section 9, starting with the open Floor and Target items.

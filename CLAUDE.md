@@ -33,6 +33,7 @@ Hosted apps live in their own repos, and this repo never holds a tag or digest f
 
 - `main` is the source of truth, and the server deploys only from it. `develop` is where tested work rests before release. Feature branches (`feature/<topic>`) come off `develop`.
 - Claude Code may commit on feature branches and `develop`, and merge feature branches into `develop`. Commits carry no AI attribution.
+- Changes to `.githooks/` are mine to commit. Claude Code stages them.
 - **Pushes are mine.** Claude Code never pushes, and never commits to, merges into, rebases, moves or switches to `main`.
 - Releases are mine too: a signed `--no-ff` merge of `develop` into `main` (PLAN section 10).
 - Never skip or switch off the git hooks.
@@ -80,12 +81,13 @@ Hosted apps live in their own repos, and this repo never holds a tag or digest f
 
 - **`.claude/settings.json`:**
   - no AI attribution;
-  - denies pushes, switching to or moving `main` with `switch`, `checkout`, `branch` or `update-ref`, skipped hooks, forced adds, `git clean`, `gh auth`, and reading `.env` files or `secrets/`;
+  - denies pushes, switching to or moving `main` with `switch`, `checkout`, `branch`, `update-ref` or `symbolic-ref`, skipped hooks, `git replace`, forced adds, `git clean`, `gh auth`, and reading `.env` files or `secrets/`;
   - asks before `ssh`, `gh`, installing packages, discarding work, reading `private/`, and editing `.claude/`, `.githooks/`, `.github/workflows/`, `.gitignore` or `.gitattributes`.
 - **`.githooks/`** (turn on with `git config core.hooksPath .githooks`):
   - `commit-msg` refuses AI attribution;
-  - `pre-commit` refuses never-commit paths and scans the staged changes with gitleaks;
-  - `pre-push` re-checks every outgoing commit, and requires good signatures on `main` after the baseline (until `signed-baseline` is set, that check only warns);
+  - `pre-commit` refuses never-commit paths and scans the staged changes with gitleaks, and `pre-merge-commit` runs it on merges;
+  - `pre-push` re-checks every outgoing commit, and requires good signatures on `main` after the baseline it reads from `main` (until `signed-baseline` is set, that check only warns);
+  - both refuse replace refs and grafts, and read the real objects; `pre-push` refuses a shallow clone;
   - `sh .githooks/test.sh` tests them.
 - **Behind these:** no real secrets on this workstation, a signing key that is never in ssh-agent, npm install scripts turned off, and a server that installs only signed, reviewed changes.
 

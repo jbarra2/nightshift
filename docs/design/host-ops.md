@@ -61,8 +61,10 @@ See `docs/decisions/0002-disk-encryption.md`.
 1. Hold the shim packages: `sudo apt-mark hold shim-signed shim-helpers-amd64-signed`. A dpkg hold blocks manual apt runs and unattended-upgrades alike.
 2. The daily check writes `nightshift_shim_hold_pending`: 1 when a held package has a newer version, which adds a "Needs you" line.
 3. Try a firmware fix by hand: `sudo fwupdmgr security`, then apply any db, KEK or dbx update fwupd offers. After a BIOS update, use ThinkPad Setup → Security → Secure Boot → **Restore Factory Keys**, then re-apply dbx.
-4. LVFS lists only ME and EC firmware for the T480s, so the certificate may never arrive that way.
+4. LVFS does carry T480s BIOS updates: BIOS 1.62, applied on 2026-12-11 and followed by Restore Factory Keys, added the 2023 CA to db. This server has had no shim hold since.
 5. If it never arrives, decide by **Dec 13** between keeping the hold and turning Secure Boot off (D-10). A permanent hold also blocks shim security fixes.
+
+**Thunderbolt firmware:** Lenovo's minimum for the T480s is NVM 20, because older firmware can damage the controller over time and stop USB-C charging. Check it with `fwupdmgr get-devices`. Debian 13's fwupd can't flash it, so use the trixie-backports fwupd, with Thunderbolt BIOS Assist Mode disabled and never `--force` (steps in `docs/runbooks/reinstall-server.md`, step 9). This server has run 20.00 since 2026-12-11.
 
 **Firmware updates are done by hand only, when I'm home.** Never from a script or timer.
 
@@ -73,6 +75,7 @@ See `docs/decisions/0002-disk-encryption.md`.
 - **Power On with AC Attach:** Enabled.
 - **Intel AMT:** Disabled, if present.
 - **Intel VT-d:** Enabled. Then confirm `/sys/bus/thunderbolt/devices/domain0/iommu_dma_protection` reads 1.
+- **Thunderbolt BIOS Assist Mode:** Disabled. Linux drives the controller itself, and fwupd needs it off to flash the Thunderbolt firmware.
 - **Set these last, after the install:**
   - Boot Order Lock: Enabled.
   - F12 boot menu: Disabled.
@@ -293,21 +296,10 @@ One timer, writing `/var/lib/nightshift/metrics/host-daily.prom`:
 
 ## Theft and compromise response
 
-**`docs/runbooks/laptop-stolen.md`** (Phase 1, before the first token goes on the server; practice one revocation):
-- It's generated from `secrets-init.sh`'s inventory. CI checks that every secret has a revoke row.
-- Steps, in order:
-  1. delete the Cloudflare tunnel;
-  2. revoke the Anthropic key;
-  3. revoke the Discord webhooks (and later the bot token);
-  4. revoke the GitHub tokens (fine-grained, read-only, with an expiry);
-  5. rotate the Healthchecks ping URLs;
-  6. revoke the B2 key;
-  7. delete the Tailscale node (tagged nodes don't expire);
-  8. remove the server's SSH host keys from `known_hosts`, and never accept the old fingerprint;
-  9. rotate database passwords;
-  10. change the home Wi-Fi password if it was ever stored on the server;
-  11. treat the restic password as burned and re-create the off-site repo (changing a restic password doesn't rotate its master key);
-  12. assume the backup drive is gone and readable.
+**`docs/runbooks/laptop-stolen.md`** (written before the first token goes on the server; practise one revocation) holds the steps:
+- It revokes every secret on the server in a fixed order: first the tunnel, then the credentials that spend money or post messages, then the rest.
+- Its secret inventory is kept by hand until `secrets-init.sh` exists. After that, the inventory is generated from the script, and CI checks that every secret has a revoke row.
+- It treats the restic password as burned, because changing a restic password doesn't rotate its master key.
 - My user password is unique, because its hash is on the disk.
 
 **Quarantine off the home network (Phase 2):** a root timer runs every minute and compares the default gateway's MAC with `GATEWAY_MAC` in `lan.conf`. After 5 misses in a row, it:
@@ -318,10 +310,10 @@ Watchdog then goes quiet, and Healthchecks emails me.
 
 **Unexplained boots:** the handoff adds a line for any boot with no maintenance or power event behind it.
 
-**`docs/runbooks/workstation-compromised.md`:**
-1. At the server console, remove my keys from `allowed_signers` and `authorized_keys`.
-2. Audit `main` since the last known-good `update.last`.
-3. Rotate my GitHub, Cloudflare, Discord and Anthropic sessions.
-4. Make new keys on a clean machine.
+**`docs/runbooks/workstation-compromised.md`** holds the steps. It works only from the server console and a clean device:
+1. freeze deploys, and remove my keys from `allowed_signers` and `authorized_keys`;
+2. audit `main` since the last known-good `update.last`;
+3. rotate my sessions;
+4. make new keys on a clean machine.
 
 **`ConfigDrift` (Phase 2):** a daily hash of `/etc/ssh`, `~/.ssh/authorized_keys`, `/etc/sudoers*` and `/etc/systemd/system`, alerting on any change not made by `nightshift-update`.

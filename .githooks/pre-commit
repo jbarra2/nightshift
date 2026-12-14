@@ -1,21 +1,28 @@
 #!/bin/sh
 # pre-commit: refuses staged paths that must never be committed, then scans the
-# staged changes for secrets with gitleaks (PLAN section 10).
+# staged changes for secrets with gitleaks (PLAN section 10). pre-merge-commit
+# runs this same file before git records a merge.
 
 hooks_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
+# gitleaks reads its config from the folder it runs in, so run from the top.
+top=$(git rev-parse --show-toplevel) && cd "$top" || exit 1
+. "$hooks_dir/real-history.sh" || exit 1
+real_history pre-commit || exit 1
 
-list=$(mktemp) || exit 1
-trap 'rm -f "$list"' EXIT
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # 1. Paths. -z lists every name exactly as it is, so names with non-ASCII
 #    letters, quotes or spaces are checked too. Deletions are left out, so a
-#    file committed by mistake can be removed.
-if ! git diff --cached --name-only --no-renames --diff-filter=d -z >"$list"; then
+#    file committed by mistake can be removed. Each step writes a file and is
+#    checked on its own, so a failure can't pass for "no bad paths".
+if ! git diff --cached --name-only --no-renames --diff-filter=d -z >"$tmp/list"; then
   echo "pre-commit: could not list the staged files." >&2
   exit 1
 fi
-if ! bad=$(tr '\000' '\n' <"$list" | awk -f "$hooks_dir/never-commit.awk"); then
+if ! tr '\000' '\n' <"$tmp/list" >"$tmp/lines" ||
+  ! bad=$(awk -f "$hooks_dir/never-commit.awk" "$tmp/lines"); then
   echo "pre-commit: could not check the staged paths." >&2
   exit 1
 fi

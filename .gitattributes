@@ -6,7 +6,7 @@
 *.sh text eol=lf
 .githooks/* text eol=lf
 
-# Binary files: README and deck screenshots, PDFs.
+# Binary files: README screenshots, PDFs.
 *.png binary
 *.jpg binary
 *.jpeg binary

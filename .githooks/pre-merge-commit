@@ -1,0 +1,6 @@
+#!/bin/sh
+# pre-merge-commit: git runs this, in place of pre-commit, before it records a
+# merge that needed no hand edits. It runs the pre-commit checks on the merge.
+
+hooks_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
+exec sh "$hooks_dir/pre-commit"

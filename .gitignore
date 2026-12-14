@@ -15,9 +15,9 @@ id_ed25519*
 private/
 *.local.*
 
-# Data and backups
-data/
-backups/
+# Data and backups, at the top only: a nested data/ (evals scenarios) is committed
+/data/
+/backups/
 *.dump
 
 # Node
