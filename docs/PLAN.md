@@ -241,7 +241,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] *(After the submission is fine)* **Signing:**
   - Create the `nightshift_signing` key with a passphrase, and never `ssh-add` it.
   - Run `git config gpg.format ssh`, `user.signingkey …`, `commit.gpgsign false` and `gpg.ssh.allowedSignersFile …`.
-  - Test a signed `develop` → `main` release (`design/host-ops.md`).
+  - Test a signed `develop` → `main` release (`design/host-ops.md`), with `.githooks/signed-baseline` set to the last unsigned release.
   - Add the GitHub ruleset on `main`.
 - [ ] **Accounts and lead times:**
   - Domain on Cloudflare, plus a Zero Trust org
@@ -340,7 +340,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] More evals and a written trade-off summary (LO 13)
 - [x] D-10: decide on Secure Boot if the 2023 certificate never arrived *(not needed: it arrived with BIOS 1.62 on 2026-12-11)*
 - [x] **Final log entry** *(entry 6, 2026-12-13)*
-- [ ] **Final card (title, link, 3–5 sentence reflection) and Canvas by Sun Dec 13, 11:59 PM**
+- [x] **Final card (title, link, 3–5 sentence reflection) and Canvas by Sun Dec 13, 11:59 PM** *(submitted 2026-12-13)*
 - [ ] As time allows:
   - anything open from earlier phases
   - build provenance
@@ -422,7 +422,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - **`.githooks/`:**
   - **`commit-msg`:** `grep -qiE '^(co-authored-by:.*(claude|anthropic)|claude-session:|.*generated with \[?claude code)|claude\.ai/code/session'` rejects the commit. `pre-push` runs it on every outgoing commit, and CI repeats the check on commits and PR bodies.
   - **`pre-commit`:** rejects any staged path in `.gitignore`'s never-commit groups (`private/`, `secrets/`, `.env` files, key and certificate files, `*.local.*`), even one added with `-f`, then runs gitleaks on the staged changes. **`pre-merge-commit`** runs the same checks before `git merge` records a merge.
-  - **`pre-push`:** checks every outgoing commit on every branch: no never-commit paths, no AI attribution in its message, and a gitleaks scan. A pushed annotated tag's message, and that of every tag it points at, gets the same attribution check. Outgoing means not reachable from any commit the remote's refs point at, asked with `git ls-remote` at push time (if the remote can't be asked, nothing is pushed). A ref that doesn't point at a commit, or a tag of one, is refused. It also rejects a push to `main` unless every first-parent commit after the baseline in `.githooks/signed-baseline` is a signature I made (`git log --first-parent --format=%G?` is `G` for each). The baseline is read from `main`, never the working tree: from the remote's `main` once it holds one, so moving it takes a signed commit, and otherwise from the `main` being pushed. While it is empty, the hook only prints a warning, so the first unsigned scaffold release can go out. I set the baseline once signing works. Set `gpg.ssh.allowedSignersFile` locally so `%G?` can check. Claude Code can't type the signing passphrase, so it can't produce those commits.
+  - **`pre-push`:** checks every outgoing commit on every branch: no never-commit paths, no AI attribution in its message, and a gitleaks scan. A pushed annotated tag's message, and that of every tag it points at, gets the same attribution check. Outgoing means not reachable from any commit the remote's refs point at, asked with `git ls-remote` at push time (if the remote can't be asked, nothing is pushed). A ref that doesn't point at a commit, or a tag of one, is refused. It also rejects a push to `main` unless every first-parent commit after the baseline in `.githooks/signed-baseline` is a signature I made (`git log --first-parent --format=%G?` is `G` for each). The baseline is read from `main`, never the working tree: from the remote's `main` once it holds one, so moving it takes a signed commit, and otherwise from the `main` being pushed. While it is empty, the hook only prints a warning; that let the unsigned releases before signing go out. Since the first signed release (2026-12-14) it names the last of them, `8422162`. Set `gpg.ssh.allowedSignersFile` locally so `%G?` can check. Claude Code can't type the signing passphrase, so it can't produce those commits.
   - **Real history:** both hooks export `GIT_NO_REPLACE_OBJECTS=1`, so they and gitleaks read the objects git actually commits and pushes, and they refuse a repository with replace refs or grafts. `pre-push` also refuses a shallow clone, reads every message as UTF-8, and pins the programs that verify signatures, so the repository's own config can't change what counts as signed.
 - **GitHub ruleset on `main`:** block force pushes and deletion. Don't turn on GitHub's "require signed commits": it would also reject the unsigned feature commits that come in through each signed merge.
 - **CI:**
