@@ -1,0 +1,312 @@
+#!/bin/bash
+# nightshift-update: installs a signed, reviewed release of this repository on the
+# server (docs/design/host-ops.md, "How changes reach the server").
+#
+#   sudo nightshift-update              fetch main, check the signatures, show the
+#                                       changes, and install once you confirm
+#   sudo nightshift-update --reinstall  install the files at update.last again,
+#                                       without fetching (also the first install)
+#
+# Every first-parent commit after /var/lib/nightshift/update.last must carry a good
+# SSH signature from a key listed in /etc/nightshift/allowed_signers. Installing
+# means: host/ goes to /usr/local/lib/nightshift/ (swapped in whole), its
+# nightshift-*.service and .timer files to /etc/systemd/system/, and this script
+# and nightshift-setup to /usr/local/sbin/. Nothing is enabled or started here.
+#
+# NS_ROOT, for the tests only, prefixes every path read or written, so a test run
+# can't touch the real system, and setting it can't make the real system trust
+# anything. sudo drops it from the environment anyway.
+set -euo pipefail
+umask 022
+export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_PAGER=cat PAGER=cat
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  GIT_COMMON_DIR GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_REPLACE_REF_BASE \
+  GIT_GRAFT_FILE GIT_CEILING_DIRECTORIES GIT_NAMESPACE GIT_SSH GIT_SSH_COMMAND GIT_EXTERNAL_DIFF \
+  GIT_EDITOR GIT_ASKPASS GIT_EXEC_PATH GIT_ATTR_SOURCE GIT_ALLOW_PROTOCOL GIT_PROTOCOL_FROM_USER \
+  GIT_PROXY_COMMAND GIT_SSL_NO_VERIFY GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP \
+  GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
+
+die() {
+  echo "nightshift-update: $*" >&2
+  exit 1
+}
+
+mode=update
+case ${1-} in
+  '') ;;
+  --reinstall) mode=reinstall ;;
+  *) die "usage: nightshift-update [--reinstall]" ;;
+esac
+[ $# -le 1 ] || die "usage: nightshift-update [--reinstall]"
+[ "$(id -u)" = 0 ] || die "run it as root: sudo nightshift-update"
+
+root=${NS_ROOT-}
+if [ -n "$root" ]; then
+  [[ $root == /* && -d $root ]] || die "NS_ROOT must be an existing absolute directory."
+fi
+repo=$root/opt/nightshift
+signers=$root/etc/nightshift/allowed_signers
+state=$root/var/lib/nightshift
+last_file=$state/update.last
+units_file=$state/update.units
+lib=$root/usr/local/lib/nightshift
+sbin=$root/usr/local/sbin
+unitdir=$root/etc/systemd/system
+rundir=$root/run/nightshift/deploy
+wait=${NS_LOCK_WAIT:-60}
+[[ $wait =~ ^[0-9]{1,3}$ ]] || die "NS_LOCK_WAIT must be a number of seconds."
+
+# git, never through a pager, and with the settings that could run a program or
+# change what counts as signed pinned. The checkout's own config may only hold the
+# keys a clone writes (step 2 refuses anything else), so these pins are a second
+# layer behind that check.
+g() {
+  git --no-pager -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat \
+    -c core.commitGraph=false -c protocol.ext.allow=never -c gpg.ssh.program=ssh-keygen -c gpg.program=false \
+    -c gpg.x509.program=false -c gpg.ssh.allowedSignersFile="$signers" -c log.showSignature=false "$@"
+}
+
+tmp=$(mktemp -d) || die "can't make a temp directory."
+froze=no
+cleanup() {
+  if [ "$froze" = yes ]; then rm -f "$rundir/deploy.frozen"; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# 1. The deploy lock, and a freeze that keeps the deploy service still. A freeze
+#    that was already there (set by hand) stays after this run.
+# Never follow a symlink here: once the deploy container shares this folder, a link
+# could make root create, open or chmod a file anywhere. Checked before anything
+# is made.
+for p in "$root/run/nightshift" "$rundir" "$rundir/deploy.lock" "$rundir/deploy.frozen"; do
+  [ ! -L "$p" ] || die "$rundir holds a symlink ($p). Remove it by hand."
+done
+install -d -m 0750 "$rundir"
+exec 9>>"$rundir/deploy.lock"
+flock -w "$wait" 9 || die "another update or deploy holds the deploy lock."
+if [ ! -e "$rundir/deploy.frozen" ]; then
+  : >"$rundir/deploy.frozen"
+  froze=yes
+fi
+
+# 2. The checkout must show the history git really has, hold nothing in its own
+#    config or attributes that could run a program, and sit unchanged at
+#    update.last on main.
+[ -d "$repo/.git" ] || die "$repo is not a git checkout (docs/runbooks/host-setup.md)."
+gitdir=$(g rev-parse --absolute-git-dir) || die "can't read $repo."
+[ ! -e "$gitdir/commondir" ] || die "$repo takes its objects and config from another directory (commondir)."
+[ ! -e "$gitdir/info/attributes" ] || die "$repo has an info/attributes file. Remove it by hand, or re-clone."
+keys=$(g config --local --name-only --list) || die "can't read $repo's own git config."
+while IFS= read -r key; do
+  case $key in
+    '') ;;
+    core.repositoryformatversion | core.filemode | core.bare | core.logallrefupdates | \
+      remote.origin.url | remote.origin.fetch | branch.main.remote | branch.main.merge | \
+      extensions.objectformat) ;;
+    *) die "$repo's own git config sets $key, which a clone doesn't. Remove it by hand, or re-clone." ;;
+  esac
+done <<<"$keys"
+replace=$(g for-each-ref --format='%(refname)' refs/replace/) || die "can't list the refs in $repo."
+[ -z "$replace" ] ||
+  die "$repo has replace refs, which can show a different history. Remove them by hand."
+[ ! -e "$gitdir/info/grafts" ] || die "$repo has a grafts file. Remove it by hand."
+[ ! -e "$gitdir/objects/info/alternates" ] || die "$repo borrows objects from elsewhere (alternates)."
+[ "$(g rev-parse --is-shallow-repository)" = false ] || die "$repo is a shallow clone."
+
+[ -f "$last_file" ] ||
+  die "$last_file is missing. Seed it by hand with a commit you have checked (docs/runbooks/host-setup.md)."
+last=$(head -c 200 "$last_file" | tr -d '\n')
+[[ $last =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "$last_file must hold one full commit hash."
+g cat-file -e "$last^{commit}" 2>/dev/null || die "update.last ($last) is not in $repo."
+head=$(g rev-parse --verify -q 'HEAD^{commit}') || die "$repo has no commit checked out."
+[ "$head" = "$last" ] ||
+  die "$repo is at ${head:0:12}, not at update.last (${last:0:12}). Something changed it by hand: re-clone it (docs/runbooks/host-setup.md, \"If something goes wrong\")."
+[ "$(g symbolic-ref -q --short HEAD)" = main ] || die "$repo must be on branch main."
+changes=$(g status --porcelain --untracked-files=all) || die "can't read the status of $repo."
+[ -z "$changes" ] ||
+  die "$repo has local changes. Every change goes through the repo; remove them by hand."
+
+# 3. The signers: one plain key per line, in a root-only file. Their fingerprints
+#    are the only ones a good signature may come from.
+signer_fingerprints() {
+  local owner perm n=0 line fp
+  [ -f "$signers" ] || die "$signers is missing (docs/runbooks/host-setup.md)."
+  owner=$(stat -c '%u' -- "$signers") && perm=$(stat -c '%a' -- "$signers") ||
+    die "can't read $signers."
+  [ "$owner" = 0 ] && (((8#$perm & 8#022) == 0)) ||
+    die "$signers must be owned by root and not writable by group or others."
+  ! grep -qi 'cert-authority' "$signers" || die "$signers may hold plain keys only, no cert-authority."
+  awk '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      for (i = 2; i < NF; i++)
+        if ($i ~ /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$/) {
+          print $i, $(i + 1); found = 1; next
+        }
+      print "BAD"; found = 1
+    }' "$signers" >"$tmp/keys" || die "can't read $signers."
+  : >"$tmp/fprs"
+  while IFS= read -r line; do
+    [ "$line" != BAD ] || die "$signers has a line without a key."
+    printf '%s\n' "$line" >"$tmp/key.pub"
+    fp=$(ssh-keygen -l -f "$tmp/key.pub" | awk '{print $2}') || die "can't read a key in $signers."
+    [[ $fp =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die "can't read a key in $signers."
+    printf '%s\n' "$fp" >>"$tmp/fprs"
+    n=$((n + 1))
+  done <"$tmp/keys"
+  [ "$n" -gt 0 ] || die "$signers lists no keys."
+}
+
+# 4. What to install, checked before anything is written: regular files under
+#    host/ with safe names, and unit names that can only be Nightshift's own.
+plan_install() {
+  local rev=$1 meta path m kind blob name n
+  g ls-tree -r -z --full-tree "$rev" -- host/ >"$tmp/tree" || die "can't list host/ at $rev."
+  : >"$tmp/files"
+  : >"$tmp/units"
+  : >"$tmp/unit-names"
+  while IFS= read -r -d '' meta; do
+    path=${meta#*$'\t'}
+    read -r m kind blob <<<"${meta%%$'\t'*}"
+    [ "$kind" = blob ] && [[ $m == 100644 || $m == 100755 ]] ||
+      die "host/ may hold regular files only: $path is not one."
+    [[ $path =~ ^host/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ! $path =~ (^|/)\.\.?(/|$) ]] ||
+      die "unexpected file name under host/: $path"
+    # Plain ASCII only (tab and newline allowed): a control character could make
+    # the review gate show one thing while the file does another.
+    n=$(g cat-file blob "$blob" | LC_ALL=C tr -d '\011\012\040-\176' | wc -c) || die "can't read $path."
+    [ "$n" -eq 0 ] || die "$path holds bytes that aren't printable ASCII. Everything under host/ is plain text."
+    printf '%s %s %s\n' "$m" "$blob" "$path" >>"$tmp/files"
+    name=${path##*/}
+    case $name in
+      *.service | *.timer | *.socket | *.path | *.target | *.mount)
+        [[ $name =~ ^nightshift-[a-z0-9-]+\.(service|timer)$ ]] ||
+          die "unit $path must be named nightshift-<name>.service or .timer."
+        ! grep -qxF -- "$name" "$tmp/unit-names" || die "two units are named $name."
+        printf '%s %s\n' "$blob" "$name" >>"$tmp/units"
+        printf '%s\n' "$name" >>"$tmp/unit-names"
+        ;;
+    esac
+  done <"$tmp/tree"
+  grep -q ' host/setup/nightshift-update$' "$tmp/files" &&
+    grep -q ' host/setup/nightshift-setup$' "$tmp/files" ||
+    die "host/setup/nightshift-update and nightshift-setup must both exist at $rev."
+}
+
+# 5. Install the planned files. A failure here leaves update.last and the checkout
+#    where they were, so running it again redoes everything.
+install_files() {
+  local rev=$1 m blob path newlib="$lib.new" name old
+  rm -rf "$newlib"
+  while read -r m blob path; do
+    g cat-file blob "$blob" >"$tmp/blob" || die "can't read $path."
+    install -D -m "$([ "$m" = 100755 ] && echo 0755 || echo 0644)" "$tmp/blob" "$newlib/${path#host/}"
+  done <"$tmp/files"
+  install -d -m 0755 "$(dirname "$lib")"
+  if [ -d "$lib" ]; then
+    mv --exchange -T "$newlib" "$lib" || die "can't swap in the new $lib."
+    rm -rf "$newlib"
+  else
+    mv -T "$newlib" "$lib"
+  fi
+  install -d -m 0755 "$unitdir"
+  while read -r blob name; do
+    g cat-file blob "$blob" >"$tmp/blob" || die "can't read $name."
+    install -m 0644 "$tmp/blob" "$unitdir/$name"
+  done <"$tmp/units"
+  # Units this script installed before that are gone from the repo now.
+  if [ -f "$units_file" ]; then
+    while IFS= read -r old; do
+      [[ $old =~ ^nightshift-[a-z0-9-]+\.(service|timer)$ ]] || continue
+      if ! grep -qxF -- "$old" "$tmp/unit-names"; then
+        rm -f "$unitdir/$old"
+        echo "Removed $old, which is no longer in the repo. Disable it if it was enabled."
+      fi
+    done <"$units_file"
+  fi
+  install -d -m 0755 "$sbin"
+  install -m 0755 "$lib/setup/nightshift-update" "$sbin/nightshift-update"
+  install -m 0755 "$lib/setup/nightshift-setup" "$sbin/nightshift-setup"
+  systemctl daemon-reload
+  install -d -m 0755 "$state"
+  cp "$tmp/unit-names" "$units_file.tmp" && mv -f "$units_file.tmp" "$units_file"
+  if [ "$rev" != "$last" ]; then
+    g merge --ff-only -q "$rev" || die "installed ${rev:0:12}, but couldn't move $repo to it."
+  fi
+  printf '%s\n' "$rev" >"$last_file.tmp" && mv -f "$last_file.tmp" "$last_file"
+}
+
+# Every object must hash to its name, and the history must be whole: git doesn't
+# re-check a stored object when it reads it, so a damaged or swapped object could
+# otherwise be installed without showing in any diff.
+verify_objects() {
+  g fsck --no-dangling --no-progress >"$tmp/fsck" 2>&1 || {
+    sed 's/^/  /' "$tmp/fsck" >&2
+    die "git fsck found damaged or missing objects in $repo. Re-clone it (docs/runbooks/host-setup.md)."
+  }
+}
+
+if [ "$mode" = reinstall ]; then
+  verify_objects
+  plan_install "$last"
+  install_files "$last"
+  echo "Installed ${last:0:12} again. Host config changes need: sudo nightshift-setup <step>"
+  exit 0
+fi
+
+signer_fingerprints
+
+# 6. Fetch main, and check every first-parent commit after update.last.
+g fetch -q --no-tags origin main || die "can't fetch main from origin."
+new=$(g rev-parse --verify -q 'refs/remotes/origin/main^{commit}') || die "origin has no main."
+if [ "$new" = "$last" ]; then
+  echo "Already up to date at ${last:0:12}."
+  exit 0
+fi
+verify_objects
+g merge-base --is-ancestor "$last" "$new" ||
+  die "origin's main doesn't contain update.last (${last:0:12}): main was rewritten. Check it by hand."
+g rev-list --first-parent "$last..$new" >"$tmp/commits" || die "can't list the new commits."
+[ "$(head -n 1 "$tmp/commits")" = "$new" ] || die "can't list the new commits from $new."
+bad=0
+while IFS= read -r c; do
+  line=$(g log -1 --format='%G?%x09%GF' "$c") || die "can't read the signature on $c."
+  verdict=${line%%$'\t'*}
+  fpr=${line#*$'\t'}
+  if [ "$verdict" != G ] || ! grep -qxF -- "$fpr" "$tmp/fprs"; then
+    echo "  not signed by an allowed key: $(g log -1 --format='%h %G? %s' "$c")" >&2
+    bad=1
+  fi
+done <"$tmp/commits"
+[ "$bad" = 0 ] || die "every first-parent commit after update.last needs a good signature from a key in $signers. Nothing was installed."
+n=$(g log --first-parent --format='%an %s' "$last..$new" | LC_ALL=C tr -d '\011\012\040-\176\200-\377' | wc -c) ||
+  die "can't read the new commits."
+[ "$n" -eq 0 ] || die "a new commit's author or subject holds control characters. Nothing was installed."
+plan_install "$new"
+
+# 7. The review gate.
+# Everything goes through cat -v, so a control character is shown (^[, ^M) instead
+# of acting on the terminal.
+{
+  echo "== New on main (first-parent, newest first)"
+  g log --first-parent --format='%h %G? %GF %an %s' "$last..$new"
+  echo
+  echo "== Files changed"
+  g diff --no-ext-diff --text --stat "$last" "$new"
+  echo
+  echo "== Full diff: host/, policy/, the platform, monitoring, edge and postgres stacks, and .gitattributes"
+  # --text, so a .gitattributes in a release can't turn this diff into "Binary files differ".
+  g diff --no-ext-diff --no-textconv --text "$last" "$new" -- host/ policy/ stacks/platform/ \
+    stacks/monitoring/ stacks/edge/ stacks/postgres/ ':(glob)**/.gitattributes'
+} | cat -v
+short=${new:0:7}
+echo
+printf 'Type %s to install it, or anything else to stop: ' "$short"
+IFS= read -r answer || answer=
+[ "$answer" = "$short" ] || die "stopped at the review gate. Nothing was installed."
+
+install_files "$new"
+echo "Installed ${new:0:12}. Host config changes need: sudo nightshift-setup <step>"

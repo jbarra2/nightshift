@@ -1,0 +1,19 @@
+# Loads the LAN block for containers (docs/design/network.md). Docker's drop-in
+# 10-lanblock.conf makes Docker refuse to start without it. Reload with
+# "systemctl reload", never a restart; stopping this unit leaves the table loaded.
+[Unit]
+Description=Nightshift LAN block for containers (nftables table inet nightshift)
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nightshift/lanblock.nft
+ExecReload=/usr/sbin/nft -c -f /etc/nightshift/lanblock.nft
+ExecReload=/usr/sbin/nft -f /etc/nightshift/lanblock.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+# /etc/nightshift/lan.conf: the home network, read by nightshift-setup.
+# Copy it there (root-owned, 0644) and fill it in. These values never go in the
+# repo. KEY=value only: no quotes, no spaces, no shell.
+
+# The LAN's address range. SSH is allowed only from here (ufw).
+LAN_CIDR=192.0.2.0/24
+
+# Optional: one more host on the LAN that containers must not reach, for
+# nightshift-setup lanblock-test (the router and this server are always tried).
+LAN_TEST_HOST=

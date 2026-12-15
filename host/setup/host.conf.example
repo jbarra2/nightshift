@@ -1,0 +1,14 @@
+# /etc/nightshift/host.conf: this server's own settings, read by nightshift-setup.
+# Copy it there (root-owned, 0644) and fill it in. KEY=value only: no quotes,
+# no spaces, no shell. Every value is checked before use.
+
+# The one account allowed to log in over SSH, with a key only.
+ADMIN_USER=admin
+
+# Battery charge thresholds for TLP, in percent (start below stop).
+BAT_START_THRESH=75
+BAT_STOP_THRESH=80
+
+# Optional: the backup drive's USB vendor:product ID (lsusb), so TLP never
+# suspends it. Leave it empty until the drive exists.
+BACKUP_USB_ID=

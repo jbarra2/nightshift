@@ -1,0 +1,21 @@
+# /etc/nightshift/lanblock.nft (nightshift-setup lanblock; docs/design/network.md)
+# Containers may not start connections to the home network, a tailnet, or any other
+# private address. Replies to connections from the LAN still work. Loading it again
+# replaces the table instead of adding a second copy.
+#
+# Rules match the Docker bridges a packet comes in on, not only its source address,
+# because a container with raw sockets can write any source address it likes.
+table inet nightshift
+delete table inet nightshift
+table inet nightshift {
+  set docker4  { type ipv4_addr; flags interval; elements = { 10.199.0.0/23, 10.200.0.0/15 } }
+  set private4 { type ipv4_addr; flags interval; elements = { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } }
+  chain lan_block {
+    type filter hook forward priority filter - 10; policy accept;
+    iifname { "docker0", "br-*" } ip saddr != @docker4 counter drop
+    iifname { "docker0", "br-*" } ct state invalid,untracked counter drop
+    iifname { "docker0", "br-*" } ct direction original ct original ip daddr != @docker4 ct original ip daddr @private4 counter drop
+    ip saddr @docker4 ct direction original ct original ip daddr != @docker4 ct original ip daddr @private4 counter drop
+    meta nfproto ipv6 iifname { "docker0", "br-*" } counter drop
+  }
+}

@@ -1,0 +1,14 @@
+# /etc/apt/preferences.d/docker (nightshift-setup docker; docs/design/host-ops.md)
+# Docker's packages stay within these major versions. A major upgrade is a
+# deliberate change here, following docs/runbooks/docker-major-upgrade.md.
+Package: docker-ce docker-ce-cli docker-ce-rootless-extras
+Pin: version 5:29.*
+Pin-Priority: 1001
+
+Package: docker-compose-plugin
+Pin: version 5.*
+Pin-Priority: 1001
+
+Package: containerd.io
+Pin: version 2.*
+Pin-Priority: 1001

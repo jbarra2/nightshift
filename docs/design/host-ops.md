@@ -40,7 +40,7 @@ See `docs/decisions/0002-disk-encryption.md`.
   - `/etc/crypttab`: `swap /dev/nightshift-vg/swap_1 /dev/urandom swap,cipher=aes-xts-plain64,size=512`
   - fstab: `/dev/mapper/swap none swap sw 0 0`
   - `RESUME=none` in `/etc/initramfs-tools/conf.d/resume`, then `update-initramfs -u`
-- **No core dumps on disk:** `Storage=none` in `/etc/systemd/coredump.conf`.
+- **No core dumps on disk:** `kernel.core_pattern = |/bin/false` and `fs.suid_dumpable = 0` in `/etc/sysctl.d/90-nightshift.conf`, because Debian has no systemd-coredump by default and the kernel would otherwise write `core` files. That file sorts after systemd-coredump's own, and a `coredump.conf.d` drop-in with `Storage=none` covers it if it's ever installed (`nightshift-setup basics`).
 - **`/boot`:** the installer makes about 1 GB. Trixie wants at least 768 MB with about 300 MB free. The maintenance gate requires 300 MB free, and `nightshift_boot_free_bytes` is a metric.
 - **The chaos disk** is a 512 MB image file at `/srv/nightshift/chaos-disk.img`, loop-mounted at `/srv/nightshift/chaos-disk` (`oncall.md`).
 
@@ -93,7 +93,7 @@ Without disk encryption, these are what slow down someone who has a few minutes 
   - The `/etc/network/interfaces` stanza is `auto`, not the installer's `allow-hotplug`.
   - A static IP on the host equal to the router's DHCP reservation, or outside the DHCP pool.
 - **Resolvers:** the router and `1.1.1.1`. The server never uses its own Pi-hole.
-- **TLP:** battery thresholds at 75/80, and the backup drive on `USB_DENYLIST`.
+- **TLP:** battery thresholds at 75/80, and the backup drive on `USB_DENYLIST` (all three from `host.conf`).
 - **Health:**
   - alert on battery health below 60%;
   - check monthly for swelling (a bulging cover, a lifting touchpad);
@@ -101,7 +101,7 @@ Without disk encryption, these are what slow down someone who has a few minutes 
   - keep the vents clear and use a stand.
 - **Kernel:**
   - `kernel.panic = 10`;
-  - `RuntimeWatchdogSec=30s` if `wdctl` shows a hardware watchdog.
+  - `RuntimeWatchdogSec=30s` if `/sys/class/watchdog/watchdog0` exists. The check reads sysfs, not `wdctl`, because opening the device can start the watchdog on some drivers.
 - **Emergency console:** with no root password, Debian's emergency and rescue targets give no shell by default (Debian bug #952450). Add this drop-in for both `emergency.service` and `rescue.service`:
 
   ```ini
@@ -119,9 +119,12 @@ These are the only things that don't come from the repo:
   - created by `host/setup/secrets-init.sh`, which reads values with `read -rs` and never from arguments;
   - per-service owners, files 0400, directories 0750;
   - a daily host check flags anything readable by others.
-- **`/etc/nightshift/` config:** `power.conf`, `maintenance.conf`, `lan.conf` and `allowed_signers`.
+- **`/etc/nightshift/` config:** `host.conf`, `lan.conf`, `power.conf`, `maintenance.conf` and `allowed_signers`.
+  - Each `*.conf` has a tracked `.example` beside the code that reads it (decision 0003: others run their own copy).
+  - They hold `KEY=value` lines only. `host/lib/conf.sh` reads them without running them, refuses unknown, repeated or missing keys, checks every value against a pattern, and refuses a file root doesn't own or that group or others can write.
+  - `host.conf`: `ADMIN_USER`, the battery thresholds, `BACKUP_USB_ID`. `lan.conf`: `LAN_CIDR`, `LAN_TEST_HOST`, and later `GATEWAY_MAC`.
 - **`/etc/nightshift/targets/`** (deferred).
-- **`/var/lib/nightshift/`:** deploy state, events, metrics and `update.last`.
+- **`/var/lib/nightshift/`:** deploy state, events, metrics, `update.last`, and `update.units` (the units the last update installed).
 - **`/srv/nightshift/`:** the monitoring volumes and the chaos disk.
 - **Host config written once** by `host/setup/*.sh`.
 
@@ -151,20 +154,38 @@ These are the only things that don't come from the repo:
 - **Never merge on GitHub.** GitHub signs web merges with its own key, which the server rejects.
 - **Never fast-forward `main`.** Every first-parent commit on `main` must be a signed merge (or a signed commit). The local `pre-push` hook checks this before anything leaves Windows.
 
-**`sudo nightshift-update`** (installed at `/usr/local/sbin/nightshift-update`):
-1. Take the deploy lock, and create `/run/nightshift/deploy/deploy.frozen`.
-2. `git -C /opt/nightshift fetch -q origin main`.
-3. Verify every **first-parent** commit in `$(cat /var/lib/nightshift/update.last)..origin/main` with `git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/etc/nightshift/allowed_signers verify-commit`. Any failure stops the update.
+**`sudo nightshift-update`** (`host/setup/nightshift-update`, installed at `/usr/local/sbin/nightshift-update`):
+1. Take the deploy lock, and create `/run/nightshift/deploy/deploy.frozen`. A freeze that was already there, set by hand, stays after the run; one it created is removed, also when it stops. It refuses a symlink in that folder, which the deploy container will share.
+2. **Check the checkout first:**
+   - no replace refs, grafts, alternates, `commondir`, `info/attributes` or shallow history;
+   - its own git config holds only the keys a clone writes (`core.repositoryformatversion`, `core.filemode`, `core.bare`, `core.logallrefupdates`, `remote.origin.url`, `remote.origin.fetch`, `branch.main.remote`, `branch.main.merge`, `extensions.objectformat`), so nothing in it can name a program to run as root or widen what counts as signed;
+   - git runs with no system or global config, no pager, hooks off and `GIT_NO_REPLACE_OBJECTS=1`, and the settings that could run a program are pinned on every call as a second layer;
+   - `HEAD` is on `main`, equal to `update.last`, with no local changes or untracked files.
+3. `git -C /opt/nightshift fetch -q origin main`, then `git fsck`, which re-hashes every object: git doesn't re-check a stored object when it reads one, so a damaged or swapped object would otherwise be installed without showing in any diff. The commit-graph is off for the same reason. `update.last` must be an ancestor of the new `origin/main`, or main was rewritten and it stops.
+4. **Verify** every **first-parent** commit in `update.last..origin/main`:
+   - `%G?` must be `G` and `%GF` must be the fingerprint of a key in `/etc/nightshift/allowed_signers`;
+   - `gpg.ssh.allowedSignersFile` and `gpg.ssh.program` are pinned on the command line, and `gpg.program` and `gpg.x509.program` are pinned to `false`, so no setting in the checkout can widen what counts as signed, and an OpenPGP or X.509 signature never passes;
+   - `allowed_signers` must be owned by root, not writable by group or others, and hold plain keys only (no `cert-authority`);
+   - any failure stops the update before the review gate.
    - A signed merge commit covers the whole tree it produces, so the unsigned `develop` and feature commits underneath it don't need signatures.
-4. **Review gate:**
-   - show `git log --first-parent --format='%h %G? %an %s'` for the range;
-   - show `git diff --stat` and the full diff for `host/`, `policy/` and `stacks/{platform,monitoring,edge,postgres}`;
-   - continue only if I type the new short SHA.
-5. `git merge --ff-only`, then `install -D -m 0755` the scripts into `/usr/local/lib/nightshift/` and the units into `/etc/systemd/system/`. `install` unlinks first; never use `cp` over a script that might be running.
-6. `systemctl daemon-reload`, write the new HEAD to `update.last`, and unfreeze.
+5. **Check what would be installed:** regular files under `host/` with plain names and plain printable ASCII content only (tab and newline allowed), and units named `nightshift-<name>.service` or `.timer` only, each name once. A new commit whose author or subject holds a control character is refused too, so nothing can rewrite what the review gate shows.
+6. **Review gate:**
+   - show `git log --first-parent --format='%h %G? %GF %an %s'` for the range;
+   - show `git diff --stat` and the full diff for `host/`, `policy/`, `stacks/{platform,monitoring,edge,postgres}` and every `.gitattributes`, as text (`--text`), so a release can't mark files binary to hide their changes;
+   - all of it through `cat -v`, so a control character is shown (`^[`, `^M`) instead of acting on the terminal;
+   - continue only if I type the new short hash.
+7. **Install from git's objects,** not the working tree:
+   - all of `host/` into a new `/usr/local/lib/nightshift.new`, scripts 0755 and the rest 0644, then swapped in whole with `mv --exchange`, so files deleted from the repo disappear and a running script keeps its old copy;
+   - the units into `/etc/systemd/system/`; a unit the last run installed (`update.units`) that the repo no longer has is deleted;
+   - `nightshift-update` and `nightshift-setup` into `/usr/local/sbin/`.
+8. `systemctl daemon-reload`, `git merge --ff-only`, then write the new commit to `update.last` and unfreeze. A failure before this point leaves `update.last` and the checkout where they were, so running it again redoes everything. Nothing is enabled or started: that's `nightshift-setup`'s job, or `nightshift-apply`'s for stacks.
+
+**`sudo nightshift-update --reinstall`** installs the files at `update.last` again, without fetching, after the same checks of the checkout and `git fsck`. It is also the first install, the one time it runs from the checkout (`docs/runbooks/host-setup.md`).
 
 **Notes:**
 - **Starting point:** `update.last` is seeded at install with a commit hash I check by hand.
+- **Host config** is written by `sudo nightshift-setup <step>` (`host/setup/nightshift-setup`), from `host/setup/files/` and the config above. Each step can run again safely; after an update that changes a step's files, run that step again.
+- **Tests:** `sh host/test/in-docker.sh` runs both scripts' tests in a throwaway Debian 13 container, in fake roots, with stand-ins for the commands that would change a system.
 - **Ownership:** `/opt/nightshift` is root-owned, and units only run the installed copies.
 - **Sudo, not the docker group:** my user isn't in `docker`, and sudo needs a password. Never set `safe.directory='*'`.
 - **Applying infra changes** isn't automatic. After an update, `sudo nightshift-apply <stack>` validates the stack and runs `up` for it (with recreate). The reconcile timer never does this.
@@ -274,13 +295,15 @@ Pin: version 5:29.*
 Pin-Priority: 1001
 
 Package: docker-compose-plugin
-Pin: version <major>.*
+Pin: version 5.*
 Pin-Priority: 1001
 
 Package: containerd.io
-Pin: version <major>.*
+Pin: version 2.*
 Pin-Priority: 1001
 ```
+
+These are the majors Docker's repository offered on 2026-12-14 (Docker 29.10, Compose 5.8, containerd 2.4). `nightshift-setup docker` installs the repository's signing key only if its fingerprint is `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88`, and refuses to install Docker until the LAN block is loaded.
 
 **Unattended-upgrades:** `Unattended-Upgrade::Automatic-Reboot "false";`, plus `Dpkg::Options {"--force-confdef";"--force-confold";}`. SSH settings live in `sshd_config.d/` drop-ins, never in the main conffile.
 

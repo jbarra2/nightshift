@@ -1,0 +1,6 @@
+[Unit]
+Description=Nightshift: record whether the LAN block is loaded
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/nightshift/maintenance/lanblock-metric.sh

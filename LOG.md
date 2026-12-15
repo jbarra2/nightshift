@@ -237,3 +237,44 @@ I confirmed that the final card and the Canvas submission went in on Dec 13, and
 
 - Push this signed release, then add the GitHub ruleset on `main` (block force pushes and deletion) and tick Signing.
 - Demo slice item 1: the `host/setup/` basics and `nightshift-update`, with the same allowed signers line in the server's `/etc/nightshift/allowed_signers`.
+
+## 8. Host setup: nightshift-update, nightshift-setup and the LAN block (Claude Code, 2026-12-14)
+
+**Asked:**
+
+After pushing the signed release and turning on the ruleset, I asked Claude Code to start demo slice item 1. From the options offered, I chose a demo cut: everything the monitoring stack needs, plus the host basics. The static IP and resolvers, encrypted swap and `secrets-init.sh` wait until after Dec 16. I also let it test the scripts in a throwaway Debian 13 container with Docker Desktop. Running them on the server is mine, with the new runbook.
+
+**What came back / what changed:**
+
+- **`host/setup/nightshift-update`,** the only way repo changes reach the server:
+  - it fetches `main` and refuses unless every new first-parent commit has a good SSH signature from a key in `/etc/nightshift/allowed_signers`, with the fingerprint pinned too;
+  - the signature programs and the signers file are pinned on the command line, so nothing in the checkout's own config can widen what counts as signed or run a program as root. OpenPGP and X.509 signatures never pass;
+  - it refuses a checkout with replace refs, grafts, borrowed objects, shallow history or local changes, and a `main` that no longer contains the last installed commit;
+  - it shows the new releases and the full diff of `host/`, `policy/` and the platform stacks, and installs only after I type the short hash;
+  - it installs from git's objects: `host/` swapped in whole at `/usr/local/lib/nightshift`, units named `nightshift-*` only, and the two entrypoints in `/usr/local/sbin`. A freeze I set by hand stays frozen.
+- **`host/setup/nightshift-setup`,** one step per piece of host config, each safe to run again:
+  - `tmpfiles` and `basics`: the `/run` and `/var/lib` folders, the lid ignored and sleep masked, `kernel.panic = 10`, no core dumps on disk, and the emergency console drop-ins from the reinstall;
+  - `ssh`: key logins for one account, refused if that account has no authorized key, and the old settings put back if `sshd -t` rejects the new ones;
+  - `ufw`: default-deny, SSH from the LAN only, node_exporter from Prometheus's address only. It refuses to switch on while any SSH connection comes from outside the LAN;
+  - `upgrades`, `tlp` and `watchdog`: security updates without automatic reboots, the battery thresholds, and systemd petting the hardware watchdog;
+  - `lanblock`: the nftables table that stops containers from reaching the home network, checked with `nft -c` before anything is written, a drop-in that keeps Docker from starting without it, and a metric timer;
+  - `docker`: Docker from Docker's repository, only with its signing key's fingerprint, with the majors pinned and `daemon.json` from the design, and only once the LAN block is loaded;
+  - `lanblock-test`: from the default bridge and every non-internal network, each LAN target must time out and the internet must answer.
+- **Config:** `/etc/nightshift/host.conf` and `lan.conf`, with tracked examples that use documentation addresses. `host/lib/conf.sh` reads them without running them and checks every value. `networks.tsv` now holds the design's control, egress and chaos networks.
+- **Self-hostable:** decision 0003 records that others run their own copy, with every site value in `/etc/nightshift/`. PLAN sections 1 and 11 point to it.
+- **Docs:** `docs/runbooks/host-setup.md` for the first install and the setup steps; `host-ops.md` and `network.md` updated to what was built; PLAN section 7's tree, the demo cut in section 9, and Signing ticked.
+- **Checked:**
+  - the host test suite (`sh host/test/in-docker.sh`), in a throwaway Debian 13 container with fake roots, throwaway repositories and keys, and stand-ins for the commands that change a system. nft runs for real inside the container, the units' own `ExecStart` and `ExecReload` lines run in the fake root, and the LAN block's probe script runs for real against a local refusal and a dropped address;
+  - a mutation check that broke each protection in turn, until every one made a test fail;
+  - security and test reviews by fresh read-only agents, in rounds. They led to:
+    - the LAN block matching the Docker bridges a packet comes in on, so a container can't get past it by writing its own source address, and dropping any packet from a bridge with a source outside Docker's ranges;
+    - `nightshift-update` accepting only the keys a clone writes in the checkout's own git config, running `git fsck` before installing, turning off the pager and the commit-graph, showing `.gitattributes` and every diff as text at the review gate, and never following a symlink in the deploy lock folder;
+    - `lanblock-test` requiring every target to report back, in order;
+    - the `ssh` step checking sshd's effective settings, including `Match` blocks for a LAN connection, before it reloads, and the `ufw` step refusing a leftover SSH rule or a `LAN_CIDR` that overlaps Docker's ranges;
+    - Docker publishing ports on `127.0.0.1` unless a compose file names another address;
+  - shellcheck, and gitleaks over `host/` and `docs/`.
+
+**Next:**
+
+- Release this, signed, then run `docs/runbooks/host-setup.md` on the server.
+- Demo slice item 2: the monitoring mini-stack with one real alert.

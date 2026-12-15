@@ -22,6 +22,7 @@ Columns: `name`, `class` (`app`, `control`, `egress`, `household`), `internal` (
   - Household networks use `10.199.0.0/23`.
   - Docker's own pools (`daemon.json`) are `10.201.0.0/16` and `bip 10.200.0.1/24`.
   - None of these may overlap the home LAN or Tailscale's `100.64.0.0/10`.
+  - The control, egress and chaos networks in the table below have their `/24`s in `networks.tsv` (`10.200.1.0/24` to `10.200.21.0/24`).
 - **Gateway mode:** internal networks use `isolated` (Docker 28+: no address on the host), except `probe`, which keeps `nat` so Prometheus can reach node_exporter on the host.
 
 ## Networks
@@ -77,7 +78,7 @@ Columns: `name`, `class` (`app`, `control`, `egress`, `household`), `internal` (
 **`nightshift-lanblock.service`** (`Type=oneshot`, `RemainAfterExit=yes`, `Before=docker.service`) loads a separate nftables table. It's independent of Docker's own chains, survives Docker restarts, and doesn't duplicate on re-runs. Check the file with `nft -c -f`.
 
 ```
-# /etc/nightshift/lanblock.nft (written by host/setup/lanblock.sh)
+# /etc/nightshift/lanblock.nft (from host/setup/files/lanblock.nft, by nightshift-setup lanblock)
 table inet nightshift
 delete table inet nightshift
 table inet nightshift {
@@ -85,13 +86,17 @@ table inet nightshift {
   set private4 { type ipv4_addr; flags interval; elements = { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } }
   chain lan_block {
     type filter hook forward priority filter - 10; policy accept;
+    iifname { "docker0", "br-*" } ip saddr != @docker4 counter drop
+    iifname { "docker0", "br-*" } ct state invalid,untracked counter drop
+    iifname { "docker0", "br-*" } ct direction original ct original ip daddr != @docker4 ct original ip daddr @private4 counter drop
     ip saddr @docker4 ct direction original ct original ip daddr != @docker4 ct original ip daddr @private4 counter drop
-    meta nfproto ipv6 iifname { "br-*", "docker0" } counter drop
+    meta nfproto ipv6 iifname { "docker0", "br-*" } counter drop
   }
 }
 ```
 
 - **What it blocks:** connections a container *starts* toward any private, link-local or tailnet address, by original destination. That includes the router, the cable modem, other LAN hosts, and the host's own LAN IP on published ports.
+- **Why it matches the bridges, not only the source address:** Docker gives containers raw sockets by default, so a container can write any source address. Anything that comes in on a Docker bridge with a source outside Docker's ranges is dropped, and the private-destination rule matches on the bridge too. So is any packet from a bridge that conntrack calls invalid or doesn't track, because the connection rules can't match it.
 - **What still works:** replies to connections that come in from the LAN.
 - **IPv6:** forwarding from container bridges is dropped.
 - **Household consequence:** Pi-hole's upstream DNS must be public resolvers (`1.1.1.1`, `9.9.9.9`), never the router.
@@ -107,17 +112,18 @@ After=nightshift-lanblock.service
 ExecStartPre=/usr/sbin/nft list chain inet nightshift lan_block
 ```
 
-- Reload with `nft -c -f F && nft -f F`, never a unit restart.
-- **Never enable Debian's stock `nftables.service` config.** Its `flush ruleset` wipes Docker's rules.
-- A 5-minute timer writes `nightshift_lanblock_loaded`, and `LanBlockMissing` alerts on `== 0 or absent(...)` (`monitoring.md`).
+- Reload with `nft -c -f F && nft -f F` (`systemctl reload nightshift-lanblock`), never a unit restart. Stopping the unit leaves the table loaded.
+- **Never enable Debian's stock `nftables.service` config.** Its `flush ruleset` wipes Docker's rules. `nightshift-setup lanblock` refuses to run while it's enabled.
+- `nightshift-setup lanblock` checks the file with `nft -c` before writing anything, installs the Docker drop-in, and loads the table. `nightshift-setup docker` refuses to install Docker until the table is loaded.
+- A 5-minute timer (`nightshift-lanblock-metric.timer`, `host/maintenance/lanblock-metric.sh`) writes `nightshift_lanblock_loaded`, and `LanBlockMissing` alerts on `== 0 or absent(...)` (`monitoring.md`).
 
-**Container-to-host traffic** goes through INPUT, which ufw handles:
-- default-deny;
-- SSH only from the LAN CIDR (and later the tailnet);
-- port 9100 only from Prometheus's fixed `probe` IP;
+**Container-to-host traffic** goes through INPUT, which ufw handles (`nightshift-setup ufw`):
+- default-deny incoming;
+- SSH only from `LAN_CIDR` in `lan.conf` (and later the tailnet). The step refuses to switch ufw on while any SSH connection comes from outside that range, or while any other SSH rule is there: one from an older `LAN_CIDR`, or one added by hand. A `LAN_CIDR` that overlaps Docker's ranges is refused;
+- port 9100 only from Prometheus's fixed `probe` IP to the `probe` gateway, both read from `networks.tsv` (`10.200.1.10` → `10.200.1.1`);
 - never `allow from 172.16.0.0/12`.
 
-**Acceptance test (Phase 1, re-run after `systemctl restart docker` and after household services go in).**
+**Acceptance test (Phase 1, re-run after `systemctl restart docker` and after household services go in):** `sudo nightshift-setup lanblock-test` runs it from the default bridge and from every non-internal network in `networks.tsv` that exists. A target counts as blocked only if the connection times out: a refusal means the packet got there. Every target must report back, in order. As a control, `1.1.1.1:443` must answer, or the test fails as proving nothing.
 
 From **every non-internal network** (`admin`, `tunnel_egress`, each `egress_*`) and from `docker run --rm alpine` (the default bridge), all of these must **fail**:
 - the router;

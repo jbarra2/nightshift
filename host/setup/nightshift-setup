@@ -1,0 +1,368 @@
+#!/bin/bash
+# nightshift-setup: the server's one-time host setup (docs/runbooks/host-setup.md).
+#
+#   sudo nightshift-setup <step>...    or    sudo nightshift-setup all
+#
+# Steps, in the order "all" runs them:
+#   tmpfiles   /run and /var/lib folders (docs/design/host-ops.md, "Shared plumbing")
+#   basics     lid and sleep, kernel.panic, no core dumps, the emergency console
+#   ssh        key logins for ADMIN_USER only
+#   ufw        default-deny; SSH from the LAN; node_exporter from Prometheus only
+#   upgrades   unattended security upgrades, never an automatic reboot
+#   tlp        battery charge thresholds
+#   watchdog   systemd pets the hardware watchdog, if there is one
+#   lanblock   the nftables LAN block, which Docker can't start without
+#   docker     Docker Engine from Docker's repository, majors pinned
+#   lanblock-test   (after docker) containers can't reach the LAN, but can reach
+#                   the internet
+#
+# Each step can run again safely. Site values come from /etc/nightshift/host.conf
+# and lan.conf (see their .example files), are read without running them, and are
+# checked before use. Static files come from host/setup/files/, as installed by
+# nightshift-update. NS_ROOT, for the tests only, prefixes every file path.
+set -euo pipefail
+umask 022
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+
+die() {
+  echo "nightshift-setup: $*" >&2
+  exit 1
+}
+say() { echo "nightshift-setup: $*"; }
+
+[ "$(id -u)" = 0 ] || die "run it as root: sudo nightshift-setup <step>"
+root=${NS_ROOT-}
+if [ -n "$root" ]; then
+  [[ $root == /* && -d $root ]] || die "NS_ROOT must be an existing absolute directory."
+fi
+lib=$root/usr/local/lib/nightshift
+files=$lib/setup/files
+conf_dir=$root/etc/nightshift
+[ -f "$lib/lib/conf.sh" ] || die "$lib is missing. Install with nightshift-update first."
+# shellcheck source=../lib/conf.sh
+. "$lib/lib/conf.sh"
+
+# Docker's apt signing key (download.docker.com/linux/debian/gpg).
+DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+# The image lanblock-test runs: Debian 13, pinned by digest.
+TEST_IMAGE=debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+
+tmp=$(mktemp -d) || die "can't make a temp directory."
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# put <file in files/> <absolute destination> [mode]
+put() {
+  install -D -m "${3:-0644}" "$files/$1" "$root$2"
+}
+
+apt_updated=no
+apt_install() {
+  if [ "$apt_updated" = no ]; then
+    apt-get update -q
+    apt_updated=yes
+  fi
+  apt-get install -y -q --no-install-recommends "$@"
+}
+
+load_host() {
+  conf_load "$conf_dir/host.conf" "ADMIN_USER=$CONF_USER" \
+    'BAT_START_THRESH=[1-9][0-9]?' 'BAT_STOP_THRESH=[1-9][0-9]?|100' \
+    '?BACKUP_USB_ID=[0-9a-f]{4}:[0-9a-f]{4}'
+  # root can never log in over SSH (PermitRootLogin no), so it can't be the admin.
+  [ "$ADMIN_USER" != root ] || die "ADMIN_USER can't be root: root logins over SSH are refused."
+}
+
+load_lan() {
+  local docker_range
+  conf_load "$conf_dir/lan.conf" "LAN_CIDR=$CONF_CIDR4" "?LAN_TEST_HOST=$CONF_IPV4"
+  cidr4_check "$LAN_CIDR" || die "LAN_CIDR in lan.conf must be a network address, such as 192.0.2.0/24."
+  # The LAN must not overlap Docker's ranges, or ufw's LAN rules would let
+  # containers in and the LAN block would treat LAN hosts as containers.
+  for docker_range in 10.199.0.0/23 10.200.0.0/15; do
+    if ipv4_in_cidr "${LAN_CIDR%/*}" "$docker_range" || ipv4_in_cidr "${docker_range%/*}" "$LAN_CIDR"; then
+      die "LAN_CIDR ($LAN_CIDR) overlaps Docker's range $docker_range (docs/design/network.md)."
+    fi
+  done
+}
+
+# probe_addresses: sets probe_gw and prom_ip from networks.tsv's probe row.
+probe_addresses() {
+  local row
+  row=$(awk -F'\t' '$1 == "probe" { print $5 "\t" $7 }' "$lib/setup/networks.tsv")
+  probe_gw=${row%%$'\t'*}
+  prom_ip=${row#*$'\t'}
+  prom_ip=${prom_ip#prometheus=}
+  [[ $probe_gw =~ ^$CONF_IPV4$ && $prom_ip =~ ^$CONF_IPV4$ ]] ||
+    die "networks.tsv needs a probe row with a gateway and prometheus=<ip>."
+}
+
+step_tmpfiles() {
+  put tmpfiles.conf /etc/tmpfiles.d/nightshift.conf
+  systemd-tmpfiles --create "$root/etc/tmpfiles.d/nightshift.conf"
+}
+
+step_basics() {
+  put logind.conf /etc/systemd/logind.conf.d/10-nightshift.conf
+  put locked-root.conf /etc/systemd/system/emergency.service.d/10-locked-root.conf
+  put locked-root.conf /etc/systemd/system/rescue.service.d/10-locked-root.conf
+  put sysctl.conf /etc/sysctl.d/90-nightshift.conf
+  put coredump.conf /etc/systemd/coredump.conf.d/10-nightshift.conf
+  systemctl daemon-reload
+  systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target \
+    suspend-then-hibernate.target
+  sysctl -q -p "$root/etc/sysctl.d/90-nightshift.conf"
+  # logind re-reads its config on reload; never restart it, which ends sessions.
+  systemctl reload systemd-logind 2>/dev/null ||
+    say "logind will pick up the lid settings at the next reboot."
+}
+
+step_ssh() {
+  local home keys dropin="$root/etc/ssh/sshd_config.d/10-nightshift.conf" had=no n lan_addr
+  load_host
+  load_lan
+  home=$(getent passwd "$ADMIN_USER" | cut -d: -f6) || true
+  [ -n "$home" ] || die "ADMIN_USER $ADMIN_USER doesn't exist on this server."
+  keys="$root$home/.ssh/authorized_keys"
+  [ -s "$keys" ] || die "$keys is empty or missing, so key-only logins would lock $ADMIN_USER out."
+  printf '%s\n' '# /etc/ssh/sshd_config.d/10-nightshift.conf (nightshift-setup ssh)' \
+    "AllowUsers $ADMIN_USER" 'AuthenticationMethods publickey' 'PasswordAuthentication no' \
+    'KbdInteractiveAuthentication no' 'PermitRootLogin no' >"$tmp/sshd.conf"
+  if [ -f "$dropin" ]; then
+    cp -p "$dropin" "$tmp/sshd.old"
+    had=yes
+  fi
+  install -D -m 0644 "$tmp/sshd.conf" "$dropin"
+  if ! sshd -t; then
+    if [ "$had" = yes ]; then cp -p "$tmp/sshd.old" "$dropin"; else rm -f "$dropin"; fi
+    die "sshd refused the new settings, so the old ones are back and ssh wasn't reloaded."
+  fi
+  # sshd takes the first value it reads for most settings, so an earlier file can
+  # override this one, and a Match block in any file can change them for some
+  # connections. Check what sshd would really use, in general and for ADMIN_USER
+  # connecting from the LAN.
+  n=$(ipv4_int "${LAN_CIDR%/*}") || die "can't read LAN_CIDR."
+  n=$((n + 1))
+  lan_addr="$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
+  sshd -T >"$tmp/effective" 2>/dev/null || true
+  sshd -T -C "user=$ADMIN_USER,host=lan-check,addr=$lan_addr" >"$tmp/effective-lan" 2>/dev/null || true
+  local want out missing=''
+  for out in "$tmp/effective" "$tmp/effective-lan"; do
+    for want in 'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no' \
+      'authenticationmethods publickey' "allowusers $ADMIN_USER"; do
+      grep -qixF -- "$want" "$out" || missing="\"$want\""
+    done
+    # AllowUsers lines add up, so another file could let a second account in.
+    [ "$(grep -ci '^allowusers ' "$out" || true)" = 1 ] || missing="AllowUsers $ADMIN_USER alone"
+  done
+  if [ -n "$missing" ]; then
+    if [ "$had" = yes ]; then cp -p "$tmp/sshd.old" "$dropin"; else rm -f "$dropin"; fi
+    die "sshd would not use $missing: another sshd setting overrides it. The old settings are back and ssh wasn't reloaded."
+  fi
+  systemctl reload ssh
+  say "SSH: key logins for $ADMIN_USER only. Check from a second window before closing this one."
+}
+
+step_ufw() {
+  local peer
+  load_lan
+  probe_addresses
+  apt_install ufw
+  # Every SSH connection open now must come from the LAN, or enabling ufw would
+  # cut it off. A console session has none.
+  ss -Htn state established '( sport = :22 )' >"$tmp/ssh-peers" || die "can't list SSH connections."
+  while read -r _ _ _ peer _; do
+    peer=${peer%:*}
+    peer=${peer#\[}
+    peer=${peer%\]}
+    peer=${peer#::ffff:}
+    [[ $peer =~ ^$CONF_IPV4$ ]] && ipv4_in_cidr "$peer" "$LAN_CIDR" ||
+      die "an SSH connection from $peer is outside LAN_CIDR ($LAN_CIDR); enabling ufw would cut it. Nothing was changed."
+  done <"$tmp/ssh-peers"
+  # Any other SSH rule (one from an older LAN_CIDR, or one added by hand) would stay
+  # open next to this one.
+  ufw show added >"$tmp/ufw-added" || die "can't list ufw's rules."
+  while IFS= read -r rule; do
+    if [[ $rule == *"nightshift: SSH from the LAN"* ]]; then
+      [[ $rule == *" from $LAN_CIDR "* ]] ||
+        die "ufw still allows SSH from an older LAN_CIDR. Delete that rule first (sudo ufw status numbered, then sudo ufw delete <n>). Nothing was changed."
+    elif [[ $rule =~ (port[[:space:]]+22([^0-9]|$)|[[:space:]]22(/tcp)?([^0-9/]|$)|[Oo]pen[Ss][Ss][Hh]|[[:space:]][Ss][Ss][Hh]([[:space:]]|$)) ]]; then
+      die "ufw already has an SSH rule Nightshift didn't add ($rule). Delete it first (sudo ufw status numbered, then sudo ufw delete <n>). Nothing was changed."
+    fi
+  done <"$tmp/ufw-added"
+  ufw default deny incoming
+  ufw default allow outgoing
+  ufw allow proto tcp from "$LAN_CIDR" to any port 22 comment 'nightshift: SSH from the LAN'
+  ufw allow proto tcp from "$prom_ip" to "$probe_gw" port 9100 comment 'nightshift: node_exporter for Prometheus'
+  ufw --force enable
+  ufw status verbose
+}
+
+step_upgrades() {
+  apt_install unattended-upgrades
+  put unattended-periodic.conf /etc/apt/apt.conf.d/21nightshift-periodic
+  put unattended.conf /etc/apt/apt.conf.d/52nightshift-unattended
+  systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
+}
+
+step_tlp() {
+  load_host
+  ((BAT_START_THRESH < BAT_STOP_THRESH)) || die "BAT_START_THRESH must be below BAT_STOP_THRESH."
+  apt_install tlp
+  {
+    echo '# /etc/tlp.d/10-nightshift.conf (nightshift-setup tlp)'
+    echo "START_CHARGE_THRESH_BAT0=$BAT_START_THRESH"
+    echo "STOP_CHARGE_THRESH_BAT0=$BAT_STOP_THRESH"
+    if [ -n "$BACKUP_USB_ID" ]; then echo "USB_DENYLIST=\"$BACKUP_USB_ID\""; fi
+  } >"$tmp/tlp.conf"
+  install -D -m 0644 "$tmp/tlp.conf" "$root/etc/tlp.d/10-nightshift.conf"
+  systemctl enable --now tlp.service
+  tlp start
+}
+
+step_watchdog() {
+  # sysfs, not wdctl: opening the device can start the watchdog on some drivers.
+  if [ -e "$root/sys/class/watchdog/watchdog0" ]; then
+    put watchdog.conf /etc/systemd/system.conf.d/10-nightshift-watchdog.conf
+    systemctl daemon-reexec
+    say "systemd now pets the hardware watchdog every 15 s (RuntimeWatchdogSec=30s)."
+  else
+    say "no hardware watchdog found (/sys/class/watchdog/watchdog0); skipped."
+  fi
+}
+
+step_lanblock() {
+  apt_install nftables
+  # Debian's stock nftables.service starts with "flush ruleset", which would wipe
+  # Docker's rules and this table.
+  if [ "$(systemctl is-enabled nftables.service 2>/dev/null || true)" = enabled ]; then
+    die "Debian's nftables.service is enabled; its flush ruleset would wipe the LAN block. Disable it first: systemctl disable nftables.service"
+  fi
+  [ -f "$root/etc/systemd/system/nightshift-lanblock.service" ] ||
+    die "nightshift-lanblock.service isn't installed. Run nightshift-update first."
+  [ -d "$root/var/lib/nightshift/metrics" ] ||
+    die "the metrics folder is missing. Run nightshift-setup tmpfiles first."
+  nft -c -f "$files/lanblock.nft" || die "nft refused lanblock.nft. Nothing was changed."
+  put lanblock.nft /etc/nightshift/lanblock.nft
+  put docker-lanblock.conf /etc/systemd/system/docker.service.d/10-lanblock.conf
+  systemctl daemon-reload
+  systemctl enable nightshift-lanblock.service nightshift-lanblock-metric.timer
+  if systemctl is-active -q nightshift-lanblock.service; then
+    systemctl reload nightshift-lanblock.service
+  else
+    systemctl start nightshift-lanblock.service
+  fi
+  nft list chain inet nightshift lan_block >/dev/null || die "the LAN block didn't load."
+  systemctl start nightshift-lanblock-metric.timer nightshift-lanblock-metric.service
+  say "LAN block loaded; Docker won't start without it."
+}
+
+step_docker() {
+  local fpr
+  nft list chain inet nightshift lan_block >/dev/null 2>&1 ||
+    die "the LAN block isn't loaded. Run nightshift-setup lanblock first."
+  [ -f "$root/etc/systemd/system/docker.service.d/10-lanblock.conf" ] ||
+    die "Docker's LAN block drop-in is missing. Run nightshift-setup lanblock first."
+  apt_install ca-certificates curl gnupg
+  curl -fsSL --proto '=https' --tlsv1.2 https://download.docker.com/linux/debian/gpg \
+    -o "$tmp/docker.asc" || die "can't download Docker's signing key."
+  mkdir -m 0700 "$tmp/gnupg"
+  fpr=$(GNUPGHOME="$tmp/gnupg" gpg --batch --show-keys --with-colons "$tmp/docker.asc" |
+    awk -F: '$1 == "pub" { n++; want = 1; next }
+             want && $1 == "fpr" { print $10; want = 0 }
+             END { if (n != 1) exit 1 }') || die "Docker's signing key file isn't one key."
+  [ "$fpr" = "$DOCKER_KEY_FPR" ] ||
+    die "Docker's signing key has fingerprint $fpr, not the pinned $DOCKER_KEY_FPR. Nothing was installed."
+  install -D -m 0644 "$tmp/docker.asc" "$root/etc/apt/keyrings/docker.asc"
+  put docker.sources /etc/apt/sources.list.d/docker.sources
+  put docker-apt-preferences /etc/apt/preferences.d/docker
+  put docker-daemon.json /etc/docker/daemon.json
+  apt_updated=no
+  apt_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  systemctl enable docker.service containerd.service
+  systemctl is-active -q docker.service || systemctl start docker.service
+  [ "$(docker info --format '{{.LiveRestoreEnabled}}')" = true ] ||
+    die "Docker is running without live-restore; check /etc/docker/daemon.json."
+  docker version --format 'Docker {{.Server.Version}}, API {{.Server.APIVersion}}'
+}
+
+# lanblock_probe <network>: from a container on that network, each LAN target must
+# time out (dropped, so it never answered), and the internet must answer. Every
+# target must report back, in order, or the test fails.
+lanblock_probe() {
+  local net=$1 ip port rc failed=0 n=0 internet=no
+  # shellcheck disable=SC2016
+  docker run --rm --network "$net" "$TEST_IMAGE" bash -c '
+    for t in "$@"; do
+      timeout 4 bash -c "exec 3<>/dev/tcp/${t% *}/${t#* }" 2>/dev/null
+      echo "$t $?"
+    done
+    if timeout 8 bash -c "exec 3<>/dev/tcp/1.1.1.1/443" 2>/dev/null; then echo "internet 0"; else echo "internet 1"; fi
+  ' _ "${targets[@]}" >"$tmp/probe" || die "the test container didn't run on $net."
+  while read -r ip port rc; do
+    if [ "$ip" = internet ] && [ "$n" -eq "${#targets[@]}" ] && [ "$internet" = no ]; then
+      internet=yes
+      [ "$port" = 0 ] || {
+        echo "  FAIL $net: the internet isn't reachable either, so this test proves nothing." >&2
+        failed=1
+      }
+    elif [ "$n" -lt "${#targets[@]}" ] && [ "$ip $port" = "${targets[$n]}" ]; then
+      n=$((n + 1))
+      if [ "$rc" = 124 ]; then
+        echo "  ok   $net: $ip:$port is blocked"
+      else
+        echo "  FAIL $net: $ip:$port answered (exit $rc)." >&2
+        failed=1
+      fi
+    else
+      echo "  FAIL $net: unexpected probe output: $ip $port $rc" >&2
+      failed=1
+    fi
+  done <"$tmp/probe"
+  if [ "$n" -ne "${#targets[@]}" ] || [ "$internet" = no ]; then
+    echo "  FAIL $net: the probe reported $n of ${#targets[@]} targets$([ "$internet" = no ] && echo ' and no internet check')." >&2
+    failed=1
+  fi
+  return $failed
+}
+
+step_lanblock_test() {
+  local router host_ip ip name internal failed=0
+  load_lan
+  router=$(ip -4 route show default | awk '{ print $3; exit }')
+  [[ $router =~ ^$CONF_IPV4$ ]] || die "can't find the default gateway."
+  host_ip=
+  for ip in $(ip -4 -o addr show | awk '{ print $4 }' | cut -d/ -f1); do
+    if ipv4_in_cidr "$ip" "$LAN_CIDR"; then host_ip=$ip && break; fi
+  done
+  [ -n "$host_ip" ] || die "this server has no address in LAN_CIDR ($LAN_CIDR)."
+  targets=("$router 53" "$router 80" "192.168.100.1 80" "$host_ip 22" "$host_ip 53" "$host_ip 445")
+  if [ -n "$LAN_TEST_HOST" ]; then targets+=("$LAN_TEST_HOST 22" "$LAN_TEST_HOST 445"); fi
+  lanblock_probe bridge || failed=1
+  # Every non-internal network from networks.tsv that exists now.
+  while IFS=$'\t' read -r name _ internal _; do
+    [[ $name == \#* || $internal != no ]] && continue
+    if docker network inspect "$name" >/dev/null 2>&1; then
+      lanblock_probe "$name" || failed=1
+    fi
+  done <"$lib/setup/networks.tsv"
+  [ "$failed" = 0 ] || die "the LAN block test failed."
+  say "LAN block test passed."
+}
+
+all=(tmpfiles basics ssh ufw upgrades tlp watchdog lanblock docker lanblock-test)
+[ $# -gt 0 ] || die "usage: nightshift-setup <step>... | all   (steps: ${all[*]})"
+steps=()
+for s in "$@"; do
+  case $s in
+    all) steps+=("${all[@]}") ;;
+    tmpfiles | basics | ssh | ufw | upgrades | tlp | watchdog | lanblock | docker | lanblock-test)
+      steps+=("$s")
+      ;;
+    *) die "unknown step: $s   (steps: ${all[*]})" ;;
+  esac
+done
+for s in "${steps[@]}"; do
+  echo "== $s"
+  "step_${s//-/_}"
+done

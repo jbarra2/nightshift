@@ -3,8 +3,8 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Next: the demo slice for the Dec 16 video (section 9), then the open items in section 9's priority order.
-**Last updated:** 2026-12-13
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14. Next: the demo slice for the Dec 16 video (section 9), then the open items in section 9's priority order.
+**Last updated:** 2026-12-14
 
 ---
 
@@ -19,6 +19,8 @@ Turn a spare ThinkPad into a server that:
 5. **Writes a morning handoff** about the night before and what needs me.
 6. **Survives power outages and reboots cleanly**, and comes back on its own.
 7. **Later, outside this project:** home-network services on their own encrypted volume (planned privately), and read-only monitoring of apps hosted elsewhere, with the owner's approval.
+
+**Self-hostable:** others can run their own copy on their own server, one owner per install (`docs/decisions/0003-self-hostable.md`). Every site-specific value lives in config under `/etc/nightshift/`, never in the code.
 
 **Scope on purpose:** this project is meant to be bigger than the course hours. Section 9 is a **priority order**: the most important work comes first, and anything unfinished by Dec 13 continues afterward.
 
@@ -112,7 +114,7 @@ GitHub push ─► GitHub Actions builds the image (:sha-<git>, moves :main) ─
 | Layer | Choice | Notes |
 |---|---|---|
 | Server OS | **Debian 13**, systemd, LVM, headless | ufw, TLP, unattended-upgrades, OpenSSH, nftables |
-| Containers | **Docker Engine**, with docker-ce, containerd and the Compose plugin each pinned to their major version | `daemon.json`: `local` log driver (`max-size 10m`), `live-restore`, `dns`, `bip 10.200.0.1/24`, pool `10.201.0.0/16`. Moonshot option: k3s + Flux or Argo CD |
+| Containers | **Docker Engine**, with docker-ce, containerd and the Compose plugin each pinned to their major version | `daemon.json`: `local` log driver (`max-size 10m`), `live-restore`, `dns`, `bip 10.200.0.1/24`, pool `10.201.0.0/16`, and `ip 127.0.0.1`, so a published port binds to localhost unless a compose file names another address. Moonshot option: k3s + Flux or Argo CD |
 | Ingress | Cloudflare Tunnel (locally managed) + Cloudflare DNS | Optional: Tailscale for admin access |
 | My services | **TypeScript on Node.js 24** (Maintenance LTS; pinned in `.nvmrc`, `engines` and `FROM`) | **Express 5**, **zod 4**, **Prisma 7** (ESM, driver adapter, `prisma.config.ts`; no automatic `.env` loading), **Vitest**, `express-rate-limit` |
 | API docs | Hand-written OpenAPI spec rendered with Scalar | The on-call webhook; later the deploy API |
@@ -161,16 +163,17 @@ nightshift/
 │   ├── PLAN.md               # this file
 │   ├── design/               # network, deploy, host-ops, power, backups, monitoring, oncall, handoff, external-targets
 │   ├── reviews/README.md     # summary of the three plan reviews (full reports kept privately)
-│   ├── decisions/            # 0001-deploy-model.md, 0002-disk-encryption.md, ...
-│   ├── runbooks/             # reinstall-server, laptop-stolen, workstation-compromised, migrate, new-app, docker-major-upgrade, ...
+│   ├── decisions/            # 0001-deploy-model.md, 0002-disk-encryption.md, 0003-self-hostable.md, ...
+│   ├── runbooks/             # reinstall-server, host-setup, laptop-stolen, workstation-compromised, migrate, new-app, docker-major-upgrade, ...
 │   └── incidents/            # postmortems (Moonshot)
 ├── host/
-│   ├── setup/                # networks.tsv, lanblock, logind, TLP, SSH, ufw, Docker, sysctl, tmpfiles, swap, secrets-init.sh, nightshift-update
+│   ├── setup/                # nightshift-update, nightshift-setup (its steps) and files/, networks.tsv, host.conf and lan.conf examples, the lanblock unit, secrets-init.sh
 │   ├── startup/              # nightshift-stacks, start-all.sh, stop-all.sh, reconcile, chaos-reset, nightshift-apply
 │   ├── power/                # critical timer, shutdown hook, power watcher, power.conf.example
 │   ├── backup/               # backup unit, timers, run.sh, restore-test.sh
-│   ├── maintenance/          # weekly window, daily host checks, quarantine timer
-│   └── lib/                  # lock.sh, write_metric, validated config parsing
+│   ├── maintenance/          # weekly window, daily host checks, quarantine timer, the LAN block metric
+│   ├── lib/                  # conf.sh (validated config parsing), metrics.sh (write_metric), lock.sh
+│   └── test/                 # tests for the host scripts, run in a throwaway Debian container (in-docker.sh)
 ├── policy/                   # compose policy (raw check + zod schemas), exceptions.yml; shared by CI and the deploy image
 ├── stacks/                   # one Compose project per folder; networks are external (from networks.tsv)
 │   ├── edge/                 # cloudflared + config.yml (ingress), no credentials in the repo
@@ -225,7 +228,8 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 ### Demo slice (Dec 14–16)
 > Built first, for the demo video (section 2). Signing (Phase 0) comes before the server's second update, because `nightshift-update` installs only signed releases after its hand-checked seed (`design/host-ops.md`). Item 3 needs the Discord and Anthropic accounts from Phase 0.
 
-1. [ ] Phase 1 `host/setup/` basics and `nightshift-update` on the server, then the LAN block and Docker. Docker won't start without the LAN block (`design/network.md`).
+1. [ ] Phase 1 `host/setup/` basics and `nightshift-update` on the server, then the LAN block and Docker. Docker won't start without the LAN block (`design/network.md`). Steps in `docs/runbooks/host-setup.md`.
+   - *Demo cut (2026-12-14):* the static IP and resolvers, encrypted swap and `secrets-init.sh` move to after Dec 16. The router's reservation keeps the address meanwhile.
 2. [ ] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert, such as stopping `chaos-target`.
 3. [ ] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord.
 4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
@@ -238,7 +242,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [x] Draft `docs/decisions/0002-disk-encryption.md` from `design/host-ops.md`
 - [x] Turn on GitHub secret scanning and push protection
 - [x] **Submit the portfolio link with the updated Artifact 5 card (Sun Nov 15, 11:59 PM)**
-- [ ] *(After the submission is fine)* **Signing:**
+- [x] *(After the submission is fine)* **Signing** *(done 2026-12-14: the first signed release `4c51392`, and the ruleset on `main`)*:
   - Create the `nightshift_signing` key with a passphrase, and never `ssh-add` it.
   - Run `git config gpg.format ssh`, `user.signingkey …`, `commit.gpgsign false` and `gpg.ssh.allowedSignersFile …`.
   - Test a signed `develop` → `main` release (`design/host-ops.md`), with `.githooks/signed-baseline` set to the last unsigned release.
@@ -449,6 +453,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [x] Power: the critical timer and shutdown hook in Phase 2; the watcher in Phase 4 (Target)
 - [x] **D-8: signing.** A dedicated SSH signing key with a passphrase, never in ssh-agent, plus the review gate. A FIDO2 key is a later upgrade
 - [x] **D-9: plan structure.** This plan plus `docs/design/`
+- [x] **D-11: self-hostable.** Others run their own copy, one owner per install; site values in `/etc/nightshift/` config (`docs/decisions/0003-self-hostable.md`)
 - [ ] **D-4: remote access.** Tailscale (optional; decide before any trip)
 - [ ] **D-5: household data encryption** (before any household data). Default: a separate LUKS volume unlocked by hand. Alternatives: TPM with a signed UKI, or TPM + PIN
 - [x] **D-10: Secure Boot if "Microsoft UEFI CA 2023" never arrives.** Not needed: BIOS 1.62 added the certificate on 2026-12-11, and the shim hold is off
