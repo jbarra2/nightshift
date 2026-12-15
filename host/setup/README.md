@@ -1,1 +1,1 @@
-One-time host setup: networks.tsv, the LAN block, logind, TLP, SSH, ufw, Docker, sysctl, tmpfiles, swap, secrets-init.sh and nightshift-update.
+One-time host setup: nightshift-update (signed, reviewed installs), nightshift-setup and its files/, networks.tsv, host.conf and lan.conf examples, and the LAN block unit (docs/runbooks/host-setup.md).

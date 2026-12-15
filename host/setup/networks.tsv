@@ -1,0 +1,18 @@
+# Every Docker network Nightshift uses (docs/design/network.md). Tab-separated.
+# name	class	internal	subnet	gateway	gateway_mode	fixed_ips
+# fixed_ips is service=ip,... or -. Per-app networks start at 10.200.100.0/24.
+probe	app	yes	10.200.1.0/24	10.200.1.1	nat	prometheus=10.200.1.10
+obs	control	yes	10.200.2.0/24	10.200.2.1	isolated	-
+state	control	yes	10.200.3.0/24	10.200.3.1	isolated	-
+sockproxy	control	yes	10.200.4.0/24	10.200.4.1	isolated	-
+sockproxy_alloy	control	yes	10.200.5.0/24	10.200.5.1	isolated	-
+cadvisor	control	yes	10.200.6.0/24	10.200.6.1	isolated	-
+admin	control	no	10.200.7.0/24	10.200.7.1	nat	-
+ctl	control	yes	10.200.8.0/24	10.200.8.1	isolated	-
+tunnel_egress	egress	no	10.200.10.0/24	10.200.10.1	nat	-
+egress_oncall	egress	no	10.200.11.0/24	10.200.11.1	nat	-
+egress_alertmanager	egress	no	10.200.12.0/24	10.200.12.1	nat	-
+egress_blackbox	egress	no	10.200.13.0/24	10.200.13.1	nat	-
+egress_executor	egress	no	10.200.14.0/24	10.200.14.1	nat	-
+chaos	app	yes	10.200.20.0/24	10.200.20.1	isolated	-
+metrics_chaos	app	yes	10.200.21.0/24	10.200.21.1	isolated	-

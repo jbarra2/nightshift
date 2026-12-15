@@ -1,1 +1,1 @@
-The weekly maintenance window, the daily host checks and the quarantine timer (docs/design/host-ops.md).
+The weekly maintenance window, the daily host checks, the quarantine timer, and the LAN block metric (docs/design/host-ops.md).
