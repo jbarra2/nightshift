@@ -214,3 +214,26 @@ On the night of the course's final submission, I asked Claude Code to bring the 
   - the server's Alertmanager reaching the agent, as a stretch;
   - the video.
 - Then the "After Dec 13" order in PLAN section 9, starting with the open Floor and Target items.
+
+## 7. Signing (Claude Code, 2026-12-14)
+
+**Asked:**
+
+I confirmed that the final card and the Canvas submission went in on Dec 13, and asked Claude Code to start the demo slice with signing (PLAN section 9, Phase 0). The key and its passphrase were mine to create. Claude Code prepared the commands, the baseline and the docs, and checked the release before I made it.
+
+**What came back / what changed:**
+
+- **The signing key:** a dedicated ed25519 key, `nightshift_signing`, with a passphrase, kept out of ssh-agent, so every signature asks for the passphrase.
+- **Git config in this repo:** `gpg.format ssh`, the public key as `user.signingkey`, `commit.gpgsign false`, and an allowed signers file with one line: my commit email, `namespaces="git"`, and the public key. A test signature on a commit object that no branch points at checked as good before the release.
+- **The baseline:** `.githooks/signed-baseline` now names `8422162`, the course release and the last unsigned commit on `main`. From this release on, `pre-push` refuses a push to `main` unless every first-parent commit after it has a good signature. The hook's comment and the hooks README now describe the empty baseline in the past tense.
+- **Checked before the release:**
+  - the hook test suite;
+  - in a throwaway clone, with throwaway keys and this change as the `develop` commit, running `pre-push` directly with nothing pushed: an unsigned release merge to `main` is refused, a merge signed with the allowed key goes through, and one signed with a key that isn't listed is refused. The same unsigned merge with the baseline emptied again only warns, so the refusal comes from this change. Pushing `main` and `develop` together goes through, and gitleaks finds nothing in the outgoing commits.
+- **Docs:**
+  - `host-ops.md`: the git setup gains `gpg.ssh.allowedSignersFile`, the allowed signers line used on Windows and on the server, and the baseline;
+  - `PLAN.md`: in section 9, the final card and Canvas are ticked and the baseline is noted under Signing. Section 10 says what the baseline names now.
+
+**Next:**
+
+- Push this signed release, then add the GitHub ruleset on `main` (block force pushes and deletion) and tick Signing.
+- Demo slice item 1: the `host/setup/` basics and `nightshift-update`, with the same allowed signers line in the server's `/etc/nightshift/allowed_signers`.

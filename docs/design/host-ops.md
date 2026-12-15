@@ -136,9 +136,10 @@ These are the only things that don't come from the repo:
 - **The login key** (`nightshift_ed25519`) is separate. Keep it out of ssh-agent too, so nothing on Windows can quietly SSH in.
 
 **Git setup (Phase 0):**
-- In the repo: `git config gpg.format ssh`, `git config user.signingkey ~/.ssh/nightshift_signing.pub`, and `git config commit.gpgsign false`.
+- In the repo: `git config gpg.format ssh`, `git config user.signingkey ~/.ssh/nightshift_signing.pub`, `git config commit.gpgsign false`, and `git config gpg.ssh.allowedSignersFile ~/.ssh/nightshift_allowed_signers`, so git and `pre-push` can check signatures on Windows.
+- **Allowed signers:** `~/.ssh/nightshift_allowed_signers` on Windows and `/etc/nightshift/allowed_signers` on the server each hold one line, `<my commit email> namespaces="git" <the signing public key>`. The principal must match my commit email.
 - Sign explicitly with `-S`, from a terminal (the passphrase prompt needs one).
-- The principal in `/etc/nightshift/allowed_signers` must match my commit email.
+- **Baseline:** `.githooks/signed-baseline` names the last unsigned release on `main` (`8422162`, the course release). `pre-push` requires a good signature on every first-parent commit on `main` after it. It went in with the first signed release.
 
 **Workflow (`main` + `develop`):**
 - **`main`** is the source of truth, and the server deploys only from it.

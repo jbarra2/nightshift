@@ -17,7 +17,8 @@
 # commit after the commit named in .githooks/signed-baseline. That file is read
 # from main, never from the working tree: from the remote's main when it has a
 # baseline, so changing it takes a signed commit, and otherwise from the main
-# being pushed. Until signing is set up, it is empty and this check only warns.
+# being pushed. While it is empty, as it was before signing was set up, this
+# check only warns.
 #
 # It refuses a repository that can show it a different history from the one git
 # pushes: replace refs or grafts (real-history.sh), or a shallow clone.

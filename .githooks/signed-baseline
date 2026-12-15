@@ -1,0 +1,3 @@
+# The last unsigned release on main. Every first-parent commit on main after it
+# must carry a good signature (PLAN section 10).
+8422162c2d969cb7eb1dd06c4e3283b53b2335a8
