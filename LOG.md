@@ -365,3 +365,22 @@ Build demo slice item 2. Claude Code asked before adding the three containers an
 
 - Release this, signed, then run `docs/runbooks/monitoring.md` on the server.
 - The demo video.
+
+## 12. Monitoring on the server, and the first real alert (Claude Code, 2026-12-15)
+
+**Asked:**
+
+Go through `docs/runbooks/monitoring.md` on the server. Claude Code gave me one step at a time with the output to expect, and I ran every command over SSH. It never connected to the server itself.
+
+**What came back / what changed:**
+
+- **Release `7a34e35`:** the first one `nightshift-update` installed by itself, after checking my signature and showing me the full diff.
+- **The setup steps,** all of them passing the first time: the four networks, node_exporter behind ufw, and the secret files. `lanblock-test` passed again, now also from the two new networks that can reach the internet.
+- **The first services on the server:** Prometheus, Alertmanager and Grafana started healthy, and the dashboard opened through `ssh -L` with real readings, the disk and temperature included.
+- **The first real alert:** with the charger unplugged, `OnBattery` reached Discord after about a minute, and the all-clear came about a minute after it was plugged back in.
+- **One reboot:** all three containers came back healthy with nothing started by hand.
+- **Docs:** `PLAN.md`: demo slice item 2 and the lines it covers ticked; `README.md`: the status.
+
+**Next:**
+
+- The demo video.
