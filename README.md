@@ -4,11 +4,11 @@ A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 
 Nightshift is designed to turn a spare ThinkPad T480s into a small production server. It hosts my own projects on the public web, each at its own URL through Cloudflare Tunnel with no open router ports, and deploys them automatically by image digest when I push to GitHub, with strict checks on what a deploy may do. It monitors everything around the clock, including the monitoring itself. When an alert fires, an AI on-call agent investigates with read-only tools and posts a likely cause and a proposed fix to Discord, and every morning it writes a handoff about the night before and what needs me. It survives power outages and reboots cleanly, and comes back on its own.
 
-## Status (2026-12-13)
+## Status (2026-12-15)
 
 Most of what's described above isn't running yet.
 
-- **Built:** the plan and design docs (reviewed three times), the decision records, the runbooks, the tested git hooks, and the reinstalled, hardened server baseline ([LOG.md](LOG.md), entry 5).
+- **Built:** the plan and design docs (reviewed three times), the decision records, the runbooks, the tested git hooks, signed releases, and the server itself: reinstalled, hardened, updated only from signed releases, and running Docker behind a firewall that keeps containers off the home network ([LOG.md](LOG.md), entries 5 and 7 to 9).
 - **Not built yet:** the services. The server runs no Nightshift services yet.
 - **In progress, for Dec 16:** a first working slice: a small monitoring stack on the server with one real alert, and the on-call agent posting a validated diagnosis to Discord from saved, synthetic alerts.
 

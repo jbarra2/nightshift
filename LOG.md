@@ -278,3 +278,29 @@ After pushing the signed release and turning on the ruleset, I asked Claude Code
 
 - Release this, signed, then run `docs/runbooks/host-setup.md` on the server.
 - Demo slice item 2: the monitoring mini-stack with one real alert.
+
+## 9. Host setup on the server (Claude Code, 2026-12-15)
+
+**Asked:**
+
+I asked where we had left off, then to start `docs/runbooks/host-setup.md`. Claude Code gave me one step at a time with the output to expect, and I ran every command over SSH and pasted back what came out. It never connected to the server itself.
+
+**What came back / what changed:**
+
+- **The first install:** my signing key's fingerprint and release `7cd6265`'s hash and signature checked by hand, then `update.last` seeded with that commit and `nightshift-update --reinstall` run from the checkout, the only time anything does.
+- **The setup steps,** all of them passing the first time:
+  - SSH: a new login with the key works, and one without it is refused;
+  - ufw: on, with only the two rules the design names, and a new SSH login still works;
+  - security updates, the battery thresholds, and the hardware watchdog, which this laptop has;
+  - the LAN block, then Docker 29. `lanblock-test` found every LAN target blocked and the internet reachable.
+- **Fail closed:** with the LAN block's table deleted, Docker refused to start, with `nft` reporting the missing chain. With the table reloaded, Docker started and the test passed again.
+- **One reboot:** the LAN block, Docker and ufw came back on their own, `lanblock-test` passed again, and the panic, watchdog and battery settings and the LAN block's metric all read as designed. SSH still works with the lid closed.
+- **Docs:**
+  - the runbook: `reset-failed` before Docker's last start in step 6, because systemd stops retrying after a few failures; the log check that shows why Docker refused; the lid check; and what "on the server" means;
+  - `PLAN.md`: demo slice item 1 and the Phase 1 lines it covers ticked;
+  - `README.md`: the status.
+
+**Next:**
+
+- Demo slice item 3: the on-call agent on Windows, against synthetic alerts.
+- Demo slice item 2: the monitoring mini-stack with one real alert.
