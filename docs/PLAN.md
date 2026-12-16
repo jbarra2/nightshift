@@ -189,6 +189,7 @@ nightshift/
 ├── executor/                 # executor (TypeScript, Moonshot)
 ├── chaos/                    # break-it scripts, each with an automatic revert
 ├── evals/                    # scenarios (synthetic logs), expected causes, results
+├── demo/                     # the demo video, its scenes (video.html) and make.mts, which renders and checks it
 ├── targets/example.yml       # real target configs live in /etc/nightshift/targets/
 └── .github/workflows/        # CI: typecheck, tests, lint, gitleaks, policy, network rules, attribution check
 ```
@@ -234,7 +235,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
    - *Demo cut (2026-12-15):* Prometheus keeps its data in a Docker volume capped at 2 GB. The 25 GB `mon-prometheus` volume replaces it after Dec 16.
 3. [x] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord. *(done 2026-12-15: 12 of 12 diagnoses correct, `evals/results/`)*
 4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
-5. [ ] The demo video (section 2).
+5. [ ] The demo video (section 2). *(made 2026-12-16: `demo/nightshift-demo.mp4`, 98 seconds; linked from the card and submitted next)*
 
 ### Phase 0: Scaffold (Nov 14–15)
 - [x] Create the public repo `nightshift`, with `.gitattributes`, `.gitignore` and `.env.example` before the first real commit

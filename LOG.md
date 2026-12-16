@@ -384,3 +384,22 @@ Go through `docs/runbooks/monitoring.md` on the server. Claude Code gave me one 
 **Next:**
 
 - The demo video.
+
+## 13. The demo video (Claude Code, 2026-12-16)
+
+**Asked:**
+
+Make the demo video: 60 to 120 seconds, with captions, made by a script in `demo/`. Claude Code proposed the scenes, and I took the screenshots.
+
+**What came back / what changed:**
+
+- **The video** (`demo/nightshift-demo.mp4`, 98 seconds, 1920x1080, with captions and no sound): what runs today and what is still to come, the charger alert from the server, and the on-call agent diagnosing a made-up incident and refusing orders planted in the logs.
+- **How it's made:** `demo/make.mts` draws `video.html` frame by frame in a headless browser and encodes it with ffmpeg in Docker, so nothing had to be installed. It stops if an image is missing, or if the result isn't 60 to 120 seconds long, 1920x1080 and small enough for GitHub.
+- **What's real:** the dashboard and the Discord messages are screenshots, cropped to leave out everything else. The agent's checks come from its own log of that run. Anything made up says so on screen.
+- **Checked:** the stills of every scene, then frames taken from the finished file, for private details and readable text.
+- **Docs:** `demo/README.md`, the README's link and status, and `PLAN.md` section 7.
+
+**Next:**
+
+- Link the video from the Artifact 5 card and submit it.
+- After the course: connect the agent to the server's alerts, then the open Phase 1 items in `PLAN.md` section 9.
