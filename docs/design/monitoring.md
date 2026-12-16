@@ -6,12 +6,16 @@ Part of the Nightshift plan (`docs/PLAN.md`). This file owns:
 - alert rules and their labels;
 - the dead man's switches and Alertmanager.
 
+**Built so far** (`stacks/monitoring/`, demo slice item 2): Prometheus, Alertmanager and Grafana, node_exporter on the host, the rules in `prometheus/rules/host.yml`, and the `server` dashboard. The steps are in `docs/runbooks/monitoring.md`. Still to come: blackbox, cAdvisor, Loki and Alloy, the other rules, the Healthchecks.io checks, and the route to the on-call agent.
+
+**Tests:** `sh stacks/monitoring/test/in-docker.sh` rehearses the stack in a throwaway container that stands in for the server, with its own Docker, ufw, LAN block and node_exporter, and a stand-in for Discord. It checks what `compose.yml` allows, runs the `promtool` tests, and takes the charger away and gives it back.
+
 ## Components
 
 | Component | Where | Notes |
 |---|---|---|
-| Prometheus | `obs`, `probe`, `cadvisor`, every `metrics_<app>` | Listens only on its `obs` IP. Admin and lifecycle APIs off. Basic auth. Data on the `mon-prometheus` volume |
-| node_exporter | host (Debian package) | Textfile collector on `/var/lib/nightshift/metrics`. Scraped at the `probe` gateway IP; ufw allows only Prometheus's fixed `probe` IP |
+| Prometheus | `obs`, `probe`, `cadvisor`, every `metrics_<app>` | Listens only on its `obs` IP. Admin and lifecycle APIs off. Basic auth. Data on the `mon-prometheus` volume (until it exists, a Docker volume capped at 2 GB) |
+| node_exporter | host (Debian package, `nightshift-setup node-exporter`) | Textfile collector on `/var/lib/nightshift/metrics`. Scraped at the `probe` gateway IP; ufw allows only Prometheus's fixed `probe` IP |
 | cAdvisor | `cadvisor` only | Root-equivalent (privileged). Pin a release that includes google/cadvisor#3709 (the containerd image store fix Docker 29 needs) |
 | blackbox-inside | each `edge_<app>`, `chaos`, `probe` | Probes apps from inside Docker. Listens only on its `probe` IP |
 | blackbox-outside | `probe`, `egress_blackbox` | Probes public URLs, and runs the `InternetDown` ICMP and HTTPS probes. Keeps `NET_RAW` for ICMP (listed in `exceptions.yml`) |
@@ -22,8 +26,8 @@ Part of the Nightshift plan (`docs/PLAN.md`). This file owns:
 ## Retention and caps
 
 **Prometheus:**
-- Keep 30 days, capped at 10 GB (with the flags or the config-file equivalent, whichever the pinned version supports), plus `--query.timeout=30s`.
-- Its self-scrape job targets `<obs IP>:9090` with `basic_auth.password_file`. Its healthcheck reads the credential from the mounted secret at run time (`wget --header "Authorization: Basic $$(cat /run/secrets/prom_b64)" …/-/ready`), never a literal in the repo.
+- Keep 30 days, capped at 10 GB (`storage.tsdb.retention` in `prometheus.yml`), plus `--query.timeout=30s`. The cap is 2 GB until the data has its own volume.
+- Its self-scrape job targets `<obs IP>:9090` with `basic_auth.password_file`. Its healthcheck is `promtool check ready --http.config.file`, and Alertmanager's is an `amtool` query with the same option. The file names the mounted password file, so the password is neither in the repo nor in a process's arguments, which the host's process list shows.
 
 **Loki** (all under `limits_config` except the compactor):
 - **Retention:** `compactor: {retention_enabled: true, delete_request_store: filesystem}` and `retention_period: 720h`.
@@ -107,8 +111,10 @@ Every rule sets all five labels explicitly, and a CI lint checks it:
 | `stack` | the stack the alert is about |
 | `severity` | |
 | `scope` | `public` or `internal` |
-| `category` | `site-down` for alerts that maintenance and power silences may mute |
+| `category` | `site-down` for alerts that maintenance and power silences may mute; `host` for alerts about the server itself, whose `stack` is also `host` |
 | `investigate` | `"true"` only for site down, high 5xx, restart loop, memory pressure and disk filling; `"false"` everywhere else |
+
+Every rule also has two fixed sentences as annotations, `summary` and `resolved`, with no template values, so nothing measured or logged can put text into Discord. The stack's test checks both the labels and the sentences.
 
 ## Boot settling
 
@@ -139,12 +145,15 @@ Each rule is tested with `promtool test rules`, including the "metric missing" c
 - **Restart loop:** a container restarting repeatedly.
 - **OOM kill:** in a monitoring container.
 - **Hardware:** CPU temperature, battery health and SMART warnings.
-- **`OnBattery`:** `node_power_supply_online{job="node",power_supply="AC"} == 0`, `for: 1m`.
+- **`OnBattery`:** `last_over_time(node_power_supply_online{job="node",power_supply="AC"}[5m]) == 0`, `for: 1m`. `last_over_time` keeps the last reading through a missed scrape, so a gap can't send a false all-clear.
+- **`PowerCut`:** the charger was out for at least 5 minutes, about 10 minutes ago. It lasts 10 minutes after the power returns, because a power cut usually takes the router down too and `OnBattery` clears before Discord can be reached.
+- **`ChargerReadingMissing`:** that reading was there in the last day and is gone, while node_exporter still answers, `for: 10m`.
 - **`CadvisorBlind`:** `(count(container_last_seen{job="cadvisor",name!=""}) or vector(0)) < 5`, `for: 10m`.
 - **`MonitoringVolumeMissing`:** a monitoring mountpoint absent from `node_filesystem_avail_bytes`.
 
 **Safety controls:**
-- `LanBlockMissing`: `nightshift_lanblock_loaded == 0 or absent(...)`.
+- `LanBlockMissing`: `last_over_time(nightshift_lanblock_loaded[15m]) == 0`, `for: 1m`.
+- `LanBlockUnknown`: that metric is absent, or its file is more than 20 minutes old, `for: 10m`. It also fires when node_exporter is down.
 - `CriticalTimerStale`: more than 300 seconds, or absent.
 - `PowerReadingUnknown`.
 - `PowerWatcherStale` (Phase 4).
@@ -196,4 +205,4 @@ amtool alert query 'alertname=~"NotificationsFailing|InhibitorStuck"'
 
 - **Grouping:** by `[alertname, stack]`, with `group_wait: 10s` for investigate routes.
 - **Secrets from files:** `webhook_url_file`, `credentials_file` and `url_file`, checked against the pinned version.
-- **Discord templates** show only enum fields.
+- **Discord templates** show only enum fields and the rule's fixed sentence, with no links.

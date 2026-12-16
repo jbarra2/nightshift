@@ -1,1 +1,1 @@
-One-time host setup: nightshift-update (signed, reviewed installs), nightshift-setup and its files/, networks.tsv, host.conf and lan.conf examples, and the LAN block unit (docs/runbooks/host-setup.md).
+One-time host setup: nightshift-update (signed, reviewed installs), nightshift-setup and its files/, networks.tsv, secrets-init.sh, host.conf and lan.conf examples, and the LAN block unit (docs/runbooks/host-setup.md).

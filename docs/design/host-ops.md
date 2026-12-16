@@ -116,7 +116,7 @@ Without disk encryption, these are what slow down someone who has a few minutes 
 
 These are the only things that don't come from the repo:
 - **`/etc/nightshift/secrets/<consumer>/`:**
-  - created by `host/setup/secrets-init.sh`, which reads values with `read -rs` and never from arguments;
+  - created by `host/setup/secrets-init.sh` (`nightshift-setup secrets`), which reads values with `read -rs` and never from arguments, checks them, and makes up the passwords itself. It covers the stacks built so far (monitoring), and a stack adds its own when it is built;
   - per-service owners, files 0400, directories 0750;
   - a daily host check flags anything readable by others.
 - **`/etc/nightshift/` config:** `host.conf`, `lan.conf`, `power.conf`, `maintenance.conf` and `allowed_signers`.
@@ -199,7 +199,7 @@ These are the only things that don't come from the repo:
   - `/var/lib/nightshift/{deploy,events,metrics}`.
 - **One deploy lock:** every Docker writer uses `flock -w 60 /run/nightshift/deploy/deploy.lock`. `host/lib/lock.sh` exports the open fd, so child scripts don't re-lock. Start paths skip if the lock is busy; stop paths proceed and log it.
 - **One metrics directory, `/var/lib/nightshift/metrics`:**
-  - node_exporter reads it: `ARGS="--collector.textfile.directory=/var/lib/nightshift/metrics"` in `/etc/default/prometheus-node-exporter`;
+  - node_exporter reads it: `nightshift-setup node-exporter` sets `--collector.textfile.directory` in a drop-in for Debian's unit, so the package's own files stay as they came. The step refuses to run unless ufw is on with its rule for port 9100;
   - `write_metric()` writes a temp file in the same directory, `chmod 0644`, then `mv`s it to `<writer>.prom`, one file per writer;
   - the deploy service writes to `/var/lib/nightshift/deploy/metrics/`, and a root timer copies its validated `nightshift_deploy_*` lines in.
 - **Mount directories, not single files** (long syntax, `create_host_path: false`). Compose file `secrets:` are the exception; after rotating one, recreate that service.
@@ -322,7 +322,7 @@ One timer, writing `/var/lib/nightshift/metrics/host-daily.prom`:
 
 **`docs/runbooks/laptop-stolen.md`** (written before the first token goes on the server; practise one revocation) holds the steps:
 - It revokes every secret on the server in a fixed order: first the tunnel, then the credentials that spend money or post messages, then the rest.
-- Its secret inventory is kept by hand until `secrets-init.sh` exists. After that, the inventory is generated from the script, and CI checks that every secret has a revoke row.
+- Its secret inventory is kept by hand, together with `secrets-init.sh`. Later it is generated from the script, and CI checks that every secret has a revoke row.
 - It treats the restic password as burned, because changing a restic password doesn't rotate its master key.
 - My user password is unique, because its hash is on the disk.
 

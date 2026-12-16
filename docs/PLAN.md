@@ -164,7 +164,7 @@ nightshift/
 │   ├── design/               # network, deploy, host-ops, power, backups, monitoring, oncall, handoff, external-targets
 │   ├── reviews/README.md     # summary of the three plan reviews (full reports kept privately)
 │   ├── decisions/            # 0001-deploy-model.md, 0002-disk-encryption.md, 0003-self-hostable.md, ...
-│   ├── runbooks/             # reinstall-server, host-setup, laptop-stolen, workstation-compromised, migrate, new-app, docker-major-upgrade, ...
+│   ├── runbooks/             # reinstall-server, host-setup, monitoring, laptop-stolen, workstation-compromised, migrate, new-app, docker-major-upgrade, ...
 │   └── incidents/            # postmortems (Moonshot)
 ├── host/
 │   ├── setup/                # nightshift-update, nightshift-setup (its steps) and files/, networks.tsv, host.conf and lan.conf examples, the lanblock unit, secrets-init.sh
@@ -172,7 +172,7 @@ nightshift/
 │   ├── power/                # critical timer, shutdown hook, power watcher, power.conf.example
 │   ├── backup/               # backup unit, timers, run.sh, restore-test.sh
 │   ├── maintenance/          # weekly window, daily host checks, quarantine timer, the LAN block metric
-│   ├── lib/                  # conf.sh (validated config parsing), metrics.sh (write_metric), lock.sh
+│   ├── lib/                  # conf.sh (validated config parsing), metrics.sh (write_metric), networks.sh, lock.sh
 │   └── test/                 # tests for the host scripts, run in a throwaway Debian container (in-docker.sh)
 ├── policy/                   # compose policy (raw check + zod schemas), exceptions.yml; shared by CI and the deploy image
 ├── stacks/                   # one Compose project per folder; networks are external (from networks.tsv)
@@ -230,7 +230,8 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 
 1. [x] Phase 1 `host/setup/` basics and `nightshift-update` on the server, then the LAN block and Docker. Docker won't start without the LAN block (`design/network.md`). Steps in `docs/runbooks/host-setup.md`. *(done 2026-12-15: release `7cd6265`, runbook passed)*
    - *Demo cut (2026-12-14):* the static IP and resolvers, encrypted swap and `secrets-init.sh` move to after Dec 16. The router's reservation keeps the address meanwhile.
-2. [ ] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert, such as stopping `chaos-target`.
+2. [ ] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert: `OnBattery`, by unplugging the charger. Steps in `docs/runbooks/monitoring.md`.
+   - *Demo cut (2026-12-15):* Prometheus keeps its data in a Docker volume capped at 2 GB. The 25 GB `mon-prometheus` volume replaces it after Dec 16.
 3. [x] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord. *(done 2026-12-15: 12 of 12 diagnoses correct, `evals/results/`)*
 4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
 5. [ ] The demo video (section 2).

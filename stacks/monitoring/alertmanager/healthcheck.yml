@@ -1,0 +1,4 @@
+# How Alertmanager's own health check logs in (compose.yml).
+basic_auth:
+  username: nightshift
+  password_file: /run/secrets/alertmanager_password

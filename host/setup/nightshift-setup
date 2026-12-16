@@ -13,8 +13,13 @@
 #   watchdog   systemd pets the hardware watchdog, if there is one
 #   lanblock   the nftables LAN block, which Docker can't start without
 #   docker     Docker Engine from Docker's repository, majors pinned
+#   networks   the Docker networks the stacks use, from networks.tsv
+#   node-exporter   the server's own metrics, for Prometheus only
 #   lanblock-test   (after docker) containers can't reach the LAN, but can reach
 #                   the internet
+#
+# And one that asks for input, so "all" leaves it out:
+#   secrets    the secret files the stacks read (host/setup/secrets-init.sh)
 #
 # Each step can run again safely. Site values come from /etc/nightshift/host.conf
 # and lan.conf (see their .example files), are read without running them, and are
@@ -41,6 +46,8 @@ conf_dir=$root/etc/nightshift
 [ -f "$lib/lib/conf.sh" ] || die "$lib is missing. Install with nightshift-update first."
 # shellcheck source=../lib/conf.sh
 . "$lib/lib/conf.sh"
+# shellcheck source=../lib/networks.sh
+. "$lib/lib/networks.sh"
 
 # Docker's apt signing key (download.docker.com/linux/debian/gpg).
 DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
@@ -59,10 +66,12 @@ put() {
 apt_updated=no
 apt_install() {
   if [ "$apt_updated" = no ]; then
-    apt-get update -q
+    apt-get update -q ||
+      die "apt-get update failed. If automatic updates are running, try again in a few minutes."
     apt_updated=yes
   fi
-  apt-get install -y -q --no-install-recommends "$@"
+  # Automatic updates may hold the lock for a while.
+  apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=300 "$@"
 }
 
 load_host() {
@@ -286,6 +295,53 @@ step_docker() {
   docker version --format 'Docker {{.Server.Version}}, API {{.Server.APIVersion}}'
 }
 
+# The networks of the stacks built so far (stacks/monitoring). A stack adds its own
+# here when it is built.
+NETWORKS=(probe obs admin egress_alertmanager)
+
+step_networks() {
+  networks_ensure "$lib/setup/networks.tsv" "${NETWORKS[@]}"
+}
+
+step_node_exporter() {
+  local n wait=${NS_WAIT:-10}
+  [[ $wait =~ ^[1-9][0-9]?$ ]] || die "NS_WAIT must be a number of seconds."
+  probe_addresses
+  # It listens on every address, so ufw must already be keeping the LAN out.
+  [ -d "$root/var/lib/nightshift/metrics" ] ||
+    die "the metrics folder is missing. Run nightshift-setup tmpfiles first."
+  command -v ufw >/dev/null || die "ufw isn't installed. Run nightshift-setup ufw first."
+  ufw status verbose >"$tmp/ufw-status" || die "can't read ufw's status."
+  grep -qx 'Status: active' "$tmp/ufw-status" || die "ufw isn't on. Run nightshift-setup ufw first."
+  grep -q '^Default: deny (incoming)' "$tmp/ufw-status" ||
+    die "ufw lets connections in by default. Run nightshift-setup ufw first."
+  ufw show added >"$tmp/ufw-added" || die "can't list ufw's rules."
+  grep -qF "ufw allow from $prom_ip to $probe_gw port 9100 proto tcp " "$tmp/ufw-added" ||
+    die "ufw has no rule that lets Prometheus ($prom_ip) read node_exporter. Run nightshift-setup ufw first."
+  # First the options, so the package's own start already uses them.
+  put node-exporter.conf /etc/systemd/system/prometheus-node-exporter.service.d/10-nightshift.conf
+  systemctl daemon-reload
+  apt_install curl prometheus-node-exporter
+  systemctl enable prometheus-node-exporter.service
+  systemctl restart prometheus-node-exporter.service
+  for ((n = 0; n < wait; n++)); do
+    curl -fsS --max-time 5 http://127.0.0.1:9100/metrics >"$tmp/node" 2>/dev/null &&
+      grep -q '^nightshift_lanblock_loaded ' "$tmp/node" && break
+    sleep 1
+  done
+  ((n < wait)) || die "node_exporter doesn't show Nightshift's own metrics: check journalctl -u prometheus-node-exporter."
+  grep -qx 'node_textfile_scrape_error 0' "$tmp/node" ||
+    die "node_exporter can't read a file in /var/lib/nightshift/metrics."
+  grep -q '^node_power_supply_online{power_supply="AC"} ' "$tmp/node" ||
+    say "no reading for the charger (power_supply=\"AC\"), so OnBattery can't fire on this machine."
+  say "node_exporter runs; only Prometheus can reach it."
+}
+
+step_secrets() {
+  apt_install whois # for mkpasswd
+  bash "$lib/setup/secrets-init.sh"
+}
+
 # lanblock_probe <network>: from a container on that network, each LAN target must
 # time out (dropped, so it never answered), and the internet must answer. Every
 # target must report back, in order, or the test fails.
@@ -350,16 +406,16 @@ step_lanblock_test() {
   say "LAN block test passed."
 }
 
-all=(tmpfiles basics ssh ufw upgrades tlp watchdog lanblock docker lanblock-test)
-[ $# -gt 0 ] || die "usage: nightshift-setup <step>... | all   (steps: ${all[*]})"
+all=(tmpfiles basics ssh ufw upgrades tlp watchdog lanblock docker networks node-exporter lanblock-test)
+[ $# -gt 0 ] || die "usage: nightshift-setup <step>... | all   (steps: ${all[*]} secrets)"
 steps=()
 for s in "$@"; do
   case $s in
     all) steps+=("${all[@]}") ;;
-    tmpfiles | basics | ssh | ufw | upgrades | tlp | watchdog | lanblock | docker | lanblock-test)
+    tmpfiles | basics | ssh | ufw | upgrades | tlp | watchdog | lanblock | docker | networks | node-exporter | lanblock-test | secrets)
       steps+=("$s")
       ;;
-    *) die "unknown step: $s   (steps: ${all[*]})" ;;
+    *) die "unknown step: $s   (steps: ${all[*]} secrets)" ;;
   esac
 done
 for s in "${steps[@]}"; do

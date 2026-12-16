@@ -31,6 +31,6 @@ MSYS_NO_PATHCONV=1 exec docker run --rm --cap-add NET_ADMIN -e NS_HOST_TEST=cont
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null
   apt-get install -y -qq --no-install-recommends git openssh-client util-linux nftables \
-    iproute2 gnupg ca-certificates curl jq >/dev/null
+    iproute2 gnupg ca-certificates curl jq whois >/dev/null
   exec bash /src/host/test/run.sh "$@"
 ' _ "$@"

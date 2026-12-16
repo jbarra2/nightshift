@@ -1,1 +1,1 @@
-Prometheus and its rules, Alertmanager, Grafana, Loki, Alloy, blackbox and cAdvisor (docs/design/monitoring.md).
+Prometheus and its rules, Alertmanager and Grafana; later Loki, Alloy, blackbox and cAdvisor (docs/design/monitoring.md). First start: docs/runbooks/monitoring.md. Tests: `sh stacks/monitoring/test/in-docker.sh`.

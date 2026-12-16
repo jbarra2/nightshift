@@ -334,3 +334,34 @@ Build demo slice item 3, the on-call agent on Windows against saved, synthetic a
 
 - Demo slice item 2: the monitoring mini-stack with one real alert.
 - The demo video.
+
+## 11. Monitoring: Prometheus, Alertmanager and Grafana (Claude Code, 2026-12-15)
+
+**Asked:**
+
+Build demo slice item 2. Claude Code asked before adding the three containers and the four networks, which alert to show, and where the metrics go for now. I chose all three containers, `OnBattery` by unplugging the charger, and a Docker volume capped at 2 GB until the data gets its own volume.
+
+**What came back / what changed:**
+
+- **Three setup steps** in `nightshift-setup`:
+  - `networks` creates the networks a stack uses from `networks.tsv`, and refuses one that exists with other settings;
+  - `node-exporter` installs Debian's package behind ufw, so only Prometheus can read it;
+  - `secrets` asks for the Discord webhook without showing it, makes up the passwords, and gives each file to the one service that reads it.
+- **The stack** (`stacks/monitoring/`): three images pinned by digest, read-only and without capabilities, with a password on every service and ports on `127.0.0.1` only. The alerts cover the charger, a longer power cut, the LAN block and a filling disk. A dashboard, kept as code, shows the server.
+- **A rehearsal** (`stacks/monitoring/test/`): a throwaway container stands in for the server, with its own Docker, ufw, LAN block and node_exporter, and a stand-in for Discord. The charger goes, the alert arrives, the charger is back, the all-clear arrives.
+- **Checked:**
+  - the host tests (586) and the rehearsal (106), and a mutation check that broke each protection in turn until every one made a test fail;
+  - the alert rules with `promtool`, the scripts with shellcheck, and the dashboard in a real browser;
+  - security, correctness and test reviews by fresh read-only agents. They led to:
+    - alerts that keep the last reading through a missed one, so a gap can't send an all-clear;
+    - a separate alert for a power cut, which lasts until the router has had time to come back;
+    - an alert when the charger's reading disappears;
+    - health checks that read their password from a file instead of taking it as an argument;
+    - a password and its copies always being replaced together, also when a run is cut short;
+    - stronger tests for all of it.
+- **Docs:** `docs/runbooks/monitoring.md` for the server, and `monitoring.md`, `network.md`, `host-ops.md`, `laptop-stolen.md` and `PLAN.md` updated to what was built.
+
+**Next:**
+
+- Release this, signed, then run `docs/runbooks/monitoring.md` on the server.
+- The demo video.

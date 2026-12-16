@@ -1,0 +1,18 @@
+apiVersion: 1
+prune: true
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://10.200.2.10:9090
+    isDefault: true
+    editable: false
+    basicAuth: true
+    basicAuthUser: nightshift
+    secureJsonData:
+      basicAuthPassword: $__file{/run/secrets/grafana_prometheus_password}
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+      manageAlerts: false

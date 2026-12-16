@@ -1,0 +1,6 @@
+{{- /* Only label values from fixed lists and the rules' own fixed sentences: no
+measured values, no log text and no links. */ -}}
+{{ define "nightshift.title" }}{{ if eq .Status "firing" }}Alert{{ else }}Resolved{{ end }}: {{ .GroupLabels.alertname }}{{ end }}
+
+{{ define "nightshift.message" }}{{ if eq .Status "firing" }}{{ .CommonAnnotations.summary }}{{ else }}{{ .CommonAnnotations.resolved }}{{ end }}
+Severity: {{ .CommonLabels.severity }}. Stack: {{ .GroupLabels.stack }}.{{ end }}

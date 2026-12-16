@@ -1,0 +1,69 @@
+# Alerts about the server itself. Every rule sets all five labels, and a fixed
+# summary and "resolved" line: no template values, so nothing measured or logged can
+# put text into Discord (docs/design/monitoring.md). Tests: ../../test/host_test.yml
+#
+# last_over_time keeps the last reading through a missed scrape. Without it, one gap
+# while an alert fires would clear it, and Discord would say that power is back.
+groups:
+  - name: host
+    rules:
+      - alert: OnBattery
+        expr: last_over_time(node_power_supply_online{job="node",power_supply="AC"}[5m]) == 0
+        for: 1m
+        labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false"}
+        annotations:
+          summary: The server lost mains power and is running on its battery.
+          resolved: Mains power is back.
+
+      # A power cut usually takes the router down too, so OnBattery can't get out, and it
+      # clears before the router is back. This one starts 15 minutes after the power went
+      # and lasts 10 minutes after it returned. An outage under 5 minutes doesn't start it.
+      - alert: PowerCut
+        expr: max_over_time(node_power_supply_online{job="node",power_supply="AC"}[5m] offset 10m) == 0
+        labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false"}
+        annotations:
+          summary: The server was without mains power for at least five minutes. It may be back by now.
+          resolved: Mains power has been back for ten minutes.
+
+      # It was there in the last day and the server still reports other metrics, so a
+      # machine with no charger to read never fires it.
+      - alert: ChargerReadingMissing
+        expr: >-
+          (count_over_time(node_power_supply_online{job="node",power_supply="AC"}[1d]) > 0
+          unless node_power_supply_online{job="node",power_supply="AC"})
+          and on() up{job="node"} == 1
+        for: 10m
+        labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false"}
+        annotations:
+          summary: The server stopped reporting whether its charger is connected, so a power cut would go unnoticed.
+          resolved: The server reports its charger again.
+
+      - alert: LanBlockMissing
+        expr: last_over_time(nightshift_lanblock_loaded{job="node"}[15m]) == 0
+        for: 1m
+        labels: {stack: host, severity: critical, scope: internal, category: host, investigate: "false"}
+        annotations:
+          summary: The firewall table that keeps containers off the home network isn't loaded.
+          resolved: The firewall table is loaded again.
+
+      # The server's metrics stopped, or the timer that writes this one did: a gauge
+      # keeps its last value, so its file's age is checked too (the timer runs every 5 minutes).
+      - alert: LanBlockUnknown
+        expr: >-
+          absent(nightshift_lanblock_loaded{job="node"})
+          or on() (time() - max by (job) (node_textfile_mtime_seconds{job="node",file=~".*/lanblock[.]prom"}) > 1200)
+        for: 10m
+        labels: {stack: host, severity: critical, scope: internal, category: host, investigate: "false"}
+        annotations:
+          summary: The server's own metrics are missing or old, so nobody can tell whether containers are kept off the home network.
+          resolved: The server's own metrics are back.
+
+      - alert: DiskFilling
+        expr: >-
+          node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|overlay|efivarfs"}
+          / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|overlay|efivarfs"} < 0.2
+        for: 10m
+        labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "true"}
+        annotations:
+          summary: A disk on the server is more than 80% full.
+          resolved: The disk has room again.
