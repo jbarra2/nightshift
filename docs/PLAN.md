@@ -3,7 +3,7 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14, and the host setup, the LAN block and Docker went onto the server on 2026-12-15. The same day the on-call agent diagnosed its saved alerts and posted to Discord, from Windows, and Prometheus, Alertmanager and Grafana became the first services on the server. Next: the Dec 16 video (section 9), then the open items in section 9's priority order.
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14, and the host setup, the LAN block and Docker went onto the server on 2026-12-15. The same day the on-call agent diagnosed its saved alerts and posted to Discord, from Windows, and Prometheus, Alertmanager and Grafana became the first services on the server. The demo video was finished on 2026-12-16. Next: the open items in section 9's priority order.
 **Last updated:** 2026-12-15
 
 ---
@@ -235,7 +235,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
    - *Demo cut (2026-12-15):* Prometheus keeps its data in a Docker volume capped at 2 GB. The 25 GB `mon-prometheus` volume replaces it after Dec 16.
 3. [x] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord. *(done 2026-12-15: 12 of 12 diagnoses correct, `evals/results/`)*
 4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
-5. [ ] The demo video (section 2). *(made 2026-12-16: `demo/nightshift-demo.mp4`, 98 seconds; linked from the card and submitted next)*
+5. [x] The demo video (section 2). *(done 2026-12-16: `demo/nightshift-demo.mp4`, 98 seconds)*
 
 ### Phase 0: Scaffold (Nov 14–15)
 - [x] Create the public repo `nightshift`, with `.gitattributes`, `.gitignore` and `.env.example` before the first real commit

@@ -397,6 +397,7 @@ Make the demo video: 60 to 120 seconds, with captions, made by a script in `demo
 - **How it's made:** `demo/make.mts` draws `video.html` frame by frame in a headless browser and encodes it with ffmpeg in Docker, so nothing had to be installed. It stops if an image is missing, or if the result isn't 60 to 120 seconds long, 1920x1080 and small enough for GitHub.
 - **What's real:** the dashboard and the Discord messages are screenshots, cropped to leave out everything else. The agent's checks come from its own log of that run. Anything made up says so on screen.
 - **Checked:** the stills of every scene, then frames taken from the finished file, for private details and readable text.
+- **Where it plays:** GitHub's file page doesn't play the committed file, so the README and the card use the same video as a GitHub attachment, posted in issue 1.
 - **Docs:** `demo/README.md`, the README's link and status, and `PLAN.md` section 7.
 
 **Next:**
