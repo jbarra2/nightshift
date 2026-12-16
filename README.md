@@ -9,8 +9,9 @@ Nightshift is designed to turn a spare ThinkPad T480s into a small production se
 Most of what's described above isn't running yet.
 
 - **Built:** the plan and design docs (reviewed three times), the decision records, the runbooks, the tested git hooks, signed releases, and the server itself: reinstalled, hardened, updated only from signed releases, and running Docker behind a firewall that keeps containers off the home network ([LOG.md](LOG.md), entries 5 and 7 to 9).
-- **Not built yet:** the services. The server runs no Nightshift services yet.
-- **In progress, for Dec 16:** a first working slice: a small monitoring stack on the server with one real alert, and the on-call agent posting a validated diagnosis to Discord from saved, synthetic alerts.
+- **Built, and running on my PC only:** the on-call agent. It takes a saved, synthetic alert, investigates with read-only tools and posts a checked diagnosis to Discord. It got 12 of 12 runs right over four scenarios, one of them with planted instructions in the logs ([oncall/](oncall/README.md), [results](evals/results/)).
+- **Not built yet:** the other services, and the agent's connection to real metrics and logs. The server runs no Nightshift services yet.
+- **In progress, for Dec 16:** a first working slice: a small monitoring stack on the server with one real alert, and a short demo video.
 
 The order of the remaining work is in [PLAN section 9](docs/PLAN.md#9-schedule-and-priorities), and each step so far is in [LOG.md](LOG.md).
 

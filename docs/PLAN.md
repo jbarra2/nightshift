@@ -3,7 +3,7 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14, and the host setup, the LAN block and Docker went onto the server on 2026-12-15. Next: the rest of the demo slice for the Dec 16 video (section 9), then the open items in section 9's priority order.
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14, and the host setup, the LAN block and Docker went onto the server on 2026-12-15. The same day the on-call agent diagnosed its saved alerts and posted to Discord, from Windows. Next: the rest of the demo slice for the Dec 16 video (section 9), then the open items in section 9's priority order.
 **Last updated:** 2026-12-15
 
 ---
@@ -231,7 +231,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 1. [x] Phase 1 `host/setup/` basics and `nightshift-update` on the server, then the LAN block and Docker. Docker won't start without the LAN block (`design/network.md`). Steps in `docs/runbooks/host-setup.md`. *(done 2026-12-15: release `7cd6265`, runbook passed)*
    - *Demo cut (2026-12-14):* the static IP and resolvers, encrypted swap and `secrets-init.sh` move to after Dec 16. The router's reservation keeps the address meanwhile.
 2. [ ] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert, such as stopping `chaos-target`.
-3. [ ] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord.
+3. [x] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord. *(done 2026-12-15: 12 of 12 diagnoses correct, `evals/results/`)*
 4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
 5. [ ] The demo video (section 2).
 
@@ -319,7 +319,7 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] `nightshift-critical.timer` and the shutdown hook: a week in `DRY_RUN`, then live after their 4 drills (`design/power.md`)
 - [ ] The quarantine timer and `ConfigDrift`
 - [ ] Loki and Alloy, with opt-in logs and their socket proxy *(Target, if ahead)*
-- [ ] Start the on-call agent on Windows, against saved sample Alertmanager payloads
+- [x] Start the on-call agent on Windows, against saved sample Alertmanager payloads *(2026-12-15)*
 - [x] **Submit Sun Nov 29**
 - **Done when:**
   - every rule has fired in a test;
@@ -329,13 +329,13 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
   - `CadvisorBlind` stays quiet.
 
 ### Phase 3: Target, the AI on-call (Nov 30–Dec 6)
-- [ ] Webhook receiver: API confirmation, deduplication, boot and InternetDown skips, incidents that close only on "resolved"
+- [ ] Webhook receiver: API confirmation, deduplication, boot and InternetDown skips, incidents that close only on "resolved" *(built 2026-12-15 against saved data; the confirmation and the skips still need the real Prometheus)*
 - [ ] The chaos stack (its own schema, probing, reset service) and scenarios 1 and 3 (then 2, 4 and 5 if time allows)
 - [ ] Tools: `query_metrics`, `container_status`, `recent_deploys`, then `search_logs` (if Loki) and `deploy_diff`
-- [ ] The investigation loop: budgets, redaction, prompts built in code, zod-validated output, Discord webhook posts
+- [x] The investigation loop: budgets, redaction, prompts built in code, zod-validated output, Discord webhook posts *(2026-12-15)*
 - [ ] Audit tables with the `oncall` and `retention` roles, plus a test that runs every write as `oncall`
 - [ ] Morning handoff (template version)
-- [ ] `evals/`: each scenario × several runs
+- [ ] `evals/`: each scenario × several runs *(the four saved scenarios: 2026-12-15; the chaos ones wait for the chaos stack)*
 - [ ] **Sat Dec 5: freeze.** Sun Dec 6: README screenshots
 - [x] **Submit Sun Dec 6**
 - **Done when:** chaos scenarios 1 and 3 each produce a correct diagnosis with a sensible proposed action in Discord, 3 times out of 3, within 4 minutes of the break.

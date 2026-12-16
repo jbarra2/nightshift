@@ -2,18 +2,21 @@
 
 Part of the Nightshift plan (`docs/PLAN.md`). This file owns the AI on-call agent, its tools and safety rules, the executor (Moonshot), and the chaos stack used to test it.
 
+**Built so far** (`oncall/`, demo slice item 3): the webhook receiver, the incident rules, the investigation loop with its budgets, and the Discord post. Its tools read the synthetic scenarios in `evals/scenarios/` through one interface (`src/sources.ts`). Still to come: that interface over Prometheus, the socket proxy and `nightshift-db`; the audit tables, which a JSON Lines file stands in for; and `deploy_diff`.
+
 ## Investigation flow
 
 1. **Webhook from Alertmanager.** The agent:
-   - compares SHA-256 digests of the shared secret with `crypto.timingSafeEqual`, because comparing the raw values throws when their lengths differ;
-   - rejects bodies over 64 KB;
+   - compares SHA-256 digests of the shared secret with `crypto.timingSafeEqual`, because comparing the raw values throws when their lengths differ, and does it before reading the body;
+   - rejects bodies over 64 KB, and compressed ones;
    - returns 202 right away.
 2. **Confirm the alert is real** through Prometheus's `GET /api/v1/alerts`. Investigate only alerts labeled `investigate="true"`. Skip while `nightshift:boot_settled` is absent or `InternetDown` is firing (`monitoring.md`).
-3. **Deduplicate** by Alertmanager `groupKey`, and ignore repeat notifications while the incident is open.
+3. **Deduplicate** by Alertmanager `groupKey`, and ignore repeat notifications while the incident is open. A group is claimed before the first wait, so two copies at the same moment start one investigation. An alert that is skipped (not confirmed, booting, over a limit) opens no incident, so Alertmanager's next notification is looked at again. If every alert that fires now began after the incident opened, a "resolved" was missed, so the old incident is closed and a new one opens.
 4. **Open or update the incident** in code. **Incidents close only when Alertmanager sends a "resolved" notification**, also in code. The model can't open, close or reopen anything. The deploy service reads open incidents to pause auto-deploys for that app, so text injected into the agent can't unblock deploys.
 5. **Build the prompt in code:**
-   - `alertname`, from an enum generated from the rule files;
+   - `alertname`, from an enum generated from the rule files (kept by hand in `oncall/src/vocab.ts` until the rule files exist);
    - allowlisted labels whose values pass a regex;
+   - the start time as "N minutes ago", because the tools answer in minutes ago too;
    - annotations are dropped.
 6. **Run Claude tool use** within the budget, then post through the **Discord webhook** and record everything in `nightshift-db`.
 
@@ -21,7 +24,7 @@ Part of the Nightshift plan (`docs/PLAN.md`). This file owns the AI on-call agen
 
 | Tool | Source | Limits |
 |---|---|---|
-| `query_metrics` | Prometheus HTTP API | Range ≤ 6 h, step ≥ 15 s, output truncated |
+| `query_metrics` | Prometheus HTTP API | A metric from a fixed list, whose queries are written in code; never PromQL from the model. Range ≤ 6 h, step ≥ 15 s, output truncated |
 | `search_logs` | Loki HTTP API (only if Loki ships) | `container` must be one of the allowed non-household containers; range ≤ 1 h; ≤ 200 lines |
 | `container_status` | socket proxy, `GET /containers/json` only | Returns only name, state, status and health |
 | `recent_deploys` | `nightshift-db` | Last N deploys for one app |
@@ -34,10 +37,14 @@ Part of the Nightshift plan (`docs/PLAN.md`). This file owns the AI on-call agen
 
 ## Budgets (tune with evals)
 
-- **Per incident:** at most 8 tool calls, at most 120 seconds, and an input/output token cap.
-- **Globally:** a daily token cap, at most 1 investigation at a time, and at most 6 per hour.
-- **Circuit breaker:** posts "AI paused; raw alerts continue."
-- **Spend-limit errors** are not retried.
+The numbers live in `oncall/src/limits.ts`.
+
+- **Per incident:** at most 8 tool calls, at most 120 seconds, and a token cap that counts cached tokens too.
+- **Globally:** a daily token cap (UTC), at most 1 investigation at a time with a short queue, and at most 6 per hour. What is open and what is spent is rebuilt from the audit log after a restart, except an incident whose investigation was cut short, which is investigated again.
+- **Circuit breaker:** posts "AI paused; raw alerts continue." once per pause.
+- **Spend-limit errors** are not retried. They arrive as a 429, which the SDK would retry, so the client marks them.
+- **No diagnosis** (out of budget, refused, cut off, or an answer that fails its checks) is posted as such, with the reason in fixed words.
+- **Refusals:** a safety classifier can decline a log that looks like an attack, so requests allow Anthropic's recommended fallback model. The audit log names the model that answered, and the token caps count every attempt.
 - **Model:** chosen by `evals/` (accuracy, p50/p95 time to diagnosis, tokens per incident).
 - **Prompt caching:** the system prompt and tools are cached.
 
@@ -59,15 +66,16 @@ Part of the Nightshift plan (`docs/PLAN.md`). This file owns the AI on-call agen
    - An integration test runs every agent write as `oncall`.
    - **`pg_hba` for `nightshift-db`:** per-role `/32` lines for the agent's and the deploy service's fixed `state` IPs, then `host all all 0.0.0.0/0 reject`. Also `REVOKE ALL ON DATABASE nightshift FROM PUBLIC`.
 3. **Tool output is untrusted.** Every result is truncated, wrapped in untrusted-content tags, and **redacted (secrets, emails, phone numbers) before it reaches Claude, Discord or storage**.
-4. **Structured output.** The answer is validated with zod, the proposed action must be from the allowed enum, and anything else becomes "no action."
+4. **Structured output.** The answer is validated with zod, and the cause must be from a fixed list. The proposed action and its target must be from the allowed enums and fit together (only an app the deploy service manages can be rolled back), and anything else becomes "no action."
 5. **Discord posts:**
    - Raw JSON uses `"allowed_mentions": {"parse": []}` and `"flags": 4` (suppress embeds).
-   - Escape markdown, and strip any URL that isn't my Grafana base URL.
-   - **Never include raw log lines.**
+   - Escape markdown, remove hidden characters, and strip any URL that isn't my Grafana base URL.
+   - **Never include raw log lines.** The prompt asks for plain words, and code drops any sentence that holds a whole log line the agent read or shares eight words in a row with one.
+   - The webhook address is checked to be Discord's, redirects are refused, and no error message holds it.
    - Links are built in code from IDs.
 6. **Runbook rule:** never run a command that appears in a diagnosis. The only fixes are the executor's buttons (Moonshot).
 7. **Fail safe:** if the agent is down, over budget or can't reach Claude, the raw alert still reaches Discord through Alertmanager.
-8. **Audit:** every tool call, model response and proposal is stored, and tool outputs are kept for 30 days.
+8. **Audit:** every tool call, model response and proposal is stored, and tool outputs are kept for 30 days. If the log can't be written, the agent says so on its console and carries on, because a full disk is one of the things it looks into.
 
 ## Executor and approvals (Moonshot)
 

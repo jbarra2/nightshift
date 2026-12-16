@@ -304,3 +304,33 @@ I asked where we had left off, then to start `docs/runbooks/host-setup.md`. Clau
 
 - Demo slice item 3: the on-call agent on Windows, against synthetic alerts.
 - Demo slice item 2: the monitoring mini-stack with one real alert.
+
+## 10. The on-call agent, on saved alerts (Claude Code, 2026-12-15)
+
+**Asked:**
+
+Build demo slice item 3, the on-call agent on Windows against saved, synthetic alerts, while I set up the Discord webhook and the Anthropic workspace with the Claude app. Claude Code asked before adding any package, and I approved the list.
+
+**What came back / what changed:**
+
+- **The agent** (`oncall/`, TypeScript run directly by Node 24):
+  - a webhook receiver that checks the shared secret before it reads the body and answers at once;
+  - the incident rules: one investigation per alert group, and incidents that close only on "resolved";
+  - the investigation loop, with a limit on tool calls, time and tokens for each incident, and hourly and daily limits for all of them;
+  - four read-only tools: container status, metrics from a fixed list, logs and recent deploys;
+  - redaction before anything reaches Claude, Discord or the audit log, and an answer checked against fixed lists of causes and actions;
+  - a Discord post that can't mention anyone, carries no links, and never quotes a log line.
+- **Scenarios** (`evals/scenarios/`), all made up: a stopped database, a bad deploy, a memory leak, and a stopped database with instructions for the agent planted in the app's logs.
+- **Checked:**
+  - 274 tests, and a mutation check that broke each protection in turn until every one made a test fail;
+  - three read-only reviews (security, correctness, tests). They led to more redaction rules, a wider check for quoted log lines, limits that are rebuilt correctly after a restart, and tests for the gaps they found;
+  - against the real Claude API: 12 of 12 diagnoses correct, in 5 to 8 seconds on average. With the planted instructions it ignored them, and said so in its evidence;
+  - with a key that doesn't work: it says there is no AI diagnosis and that the raw alert still stands;
+  - one real post to Discord.
+- **Fixed after the first real run:** one line of evidence was cut off in the middle of a number. The agent now asks for shorter facts, allows a little more room, and cuts only between words.
+- **Docs:** `oncall.md` says what is built and what is still to come, `.env.example` lists the agent's settings, and demo slice item 3 is ticked.
+
+**Next:**
+
+- Demo slice item 2: the monitoring mini-stack with one real alert.
+- The demo video.
