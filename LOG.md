@@ -365,3 +365,41 @@ Build demo slice item 2. Claude Code asked before adding the three containers an
 
 - Release this, signed, then run `docs/runbooks/monitoring.md` on the server.
 - The demo video.
+
+## 12. Monitoring on the server, and the first real alert (Claude Code, 2026-12-15)
+
+**Asked:**
+
+Go through `docs/runbooks/monitoring.md` on the server. Claude Code gave me one step at a time with the output to expect, and I ran every command over SSH. It never connected to the server itself.
+
+**What came back / what changed:**
+
+- **Release `7a34e35`:** the first one `nightshift-update` installed by itself, after checking my signature and showing me the full diff.
+- **The setup steps,** all of them passing the first time: the four networks, node_exporter behind ufw, and the secret files. `lanblock-test` passed again, now also from the two new networks that can reach the internet.
+- **The first services on the server:** Prometheus, Alertmanager and Grafana started healthy, and the dashboard opened through `ssh -L` with real readings, the disk and temperature included.
+- **The first real alert:** with the charger unplugged, `OnBattery` reached Discord after about a minute, and the all-clear came about a minute after it was plugged back in.
+- **One reboot:** all three containers came back healthy with nothing started by hand.
+- **Docs:** `PLAN.md`: demo slice item 2 and the lines it covers ticked; `README.md`: the status.
+
+**Next:**
+
+- The demo video.
+
+## 13. The demo video (Claude Code, 2026-12-16)
+
+**Asked:**
+
+Make the demo video: 60 to 120 seconds, with captions, made by a script in `demo/`. Claude Code proposed the scenes, and I took the screenshots.
+
+**What came back / what changed:**
+
+- **The video** (`demo/nightshift-demo.mp4`, 98 seconds, 1920x1080, with captions and no sound): what runs today and what is still to come, the charger alert from the server, and the on-call agent diagnosing a made-up incident and refusing orders planted in the logs.
+- **How it's made:** `demo/make.mts` draws `video.html` frame by frame in a headless browser and encodes it with ffmpeg in Docker, so nothing had to be installed. It stops if an image is missing, or if the result isn't 60 to 120 seconds long, 1920x1080 and small enough for GitHub.
+- **What's real:** the dashboard and the Discord messages are screenshots, cropped to leave out everything else. The agent's checks come from its own log of that run. Anything made up says so on screen.
+- **Checked:** the stills of every scene, then frames taken from the finished file, for private details and readable text.
+- **Docs:** `demo/README.md`, the README's link and status, and `PLAN.md` section 7.
+
+**Next:**
+
+- Link the video from the Artifact 5 card and submit it.
+- After the course: connect the agent to the server's alerts, then the open Phase 1 items in `PLAN.md` section 9.

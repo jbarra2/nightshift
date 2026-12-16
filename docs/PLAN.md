@@ -3,7 +3,7 @@
 > A self-hosted home lab on a spare ThinkPad, with an AI on-call engineer.
 > TCSS 490, Artifact 5 (The Moonshot).
 
-**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14, and the host setup, the LAN block and Docker went onto the server on 2026-12-15. The same day the on-call agent diagnosed its saved alerts and posted to Discord, from Windows. Next: the rest of the demo slice for the Dec 16 video (section 9), then the open items in section 9's priority order.
+**Status:** Planned, and reviewed three times on 2026-11-14 (summary in `docs/reviews/README.md`). Design details live in `docs/design/` (section 8). The Phase 0 scaffold was done on 2026-11-15, and the server was reinstalled on 2026-12-11. The course ends on 2026-12-13 with no Nightshift services running yet. Signing was set up on 2026-12-14, and the host setup, the LAN block and Docker went onto the server on 2026-12-15. The same day the on-call agent diagnosed its saved alerts and posted to Discord, from Windows, and Prometheus, Alertmanager and Grafana became the first services on the server. Next: the Dec 16 video (section 9), then the open items in section 9's priority order.
 **Last updated:** 2026-12-15
 
 ---
@@ -189,6 +189,7 @@ nightshift/
 ├── executor/                 # executor (TypeScript, Moonshot)
 ├── chaos/                    # break-it scripts, each with an automatic revert
 ├── evals/                    # scenarios (synthetic logs), expected causes, results
+├── demo/                     # the demo video, its scenes (video.html) and make.mts, which renders and checks it
 ├── targets/example.yml       # real target configs live in /etc/nightshift/targets/
 └── .github/workflows/        # CI: typecheck, tests, lint, gitleaks, policy, network rules, attribution check
 ```
@@ -230,11 +231,11 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 
 1. [x] Phase 1 `host/setup/` basics and `nightshift-update` on the server, then the LAN block and Docker. Docker won't start without the LAN block (`design/network.md`). Steps in `docs/runbooks/host-setup.md`. *(done 2026-12-15: release `7cd6265`, runbook passed)*
    - *Demo cut (2026-12-14):* the static IP and resolvers, encrypted swap and `secrets-init.sh` move to after Dec 16. The router's reservation keeps the address meanwhile.
-2. [ ] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert: `OnBattery`, by unplugging the charger. Steps in `docs/runbooks/monitoring.md`.
+2. [x] A monitoring mini-stack: node_exporter, Prometheus, Alertmanager, and Grafana through `ssh -L`, with one real alert: `OnBattery`, by unplugging the charger. Steps in `docs/runbooks/monitoring.md`. *(done 2026-12-15: release `7a34e35`, the alert and its all-clear reached Discord)*
    - *Demo cut (2026-12-15):* Prometheus keeps its data in a Docker volume capped at 2 GB. The 25 GB `mon-prometheus` volume replaces it after Dec 16.
 3. [x] The on-call agent on Windows against saved, synthetic Alertmanager payloads, posting a validated diagnosis to Discord. *(done 2026-12-15: 12 of 12 diagnoses correct, `evals/results/`)*
 4. [ ] *(Stretch)* The server's Alertmanager reaching the agent.
-5. [ ] The demo video (section 2).
+5. [ ] The demo video (section 2). *(made 2026-12-16: `demo/nightshift-demo.mp4`, 98 seconds; linked from the card and submitted next)*
 
 ### Phase 0: Scaffold (Nov 14–15)
 - [x] Create the public repo `nightshift`, with `.gitattributes`, `.gitignore` and `.env.example` before the first real commit
@@ -283,13 +284,13 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 - [ ] **`host/setup/` Docker, plumbing and secrets:**
   - Docker with pinned majors and `daemon.json` *(done 2026-12-15)*
   - tmpfiles and `host/lib/` *(done 2026-12-15)*
-  - `secrets-init.sh`
+  - `secrets-init.sh` *(the monitoring stack's secrets: 2026-12-15; each later stack adds its own)*
   - a root-owned `/opt/nightshift` with `nightshift-update` (signature check, review gate, `update.last` seeded by hand) *(done 2026-12-15)*
 - [ ] **Write `laptop-stolen.md` and `workstation-compromised.md`** before the first token goes on the server, and practice one revocation *(both written 2026-11-22; the practice run is next)*
 - [ ] **Networks:**
   - `networks.tsv` *(done 2026-12-15)*
-  - network creation in `start-all.sh`
-  - `nightshift-lanblock` (fail closed), its loaded metric, and the acceptance test from every non-internal network *(done 2026-12-15; run the test again once the networks are created)*
+  - network creation in `start-all.sh` *(the code is in `host/lib/networks.sh`; `nightshift-setup networks` runs it until `start-all.sh` exists)*
+  - `nightshift-lanblock` (fail closed), its loaded metric, and the acceptance test from every non-internal network *(done 2026-12-15, and again from the first two non-internal networks once they existed)*
 - [ ] **Databases:** `app-postgres` and `nightshift-db`, with secrets as files and `pg_hba` per app and per role. App roles: `<app>` for data only, `<app>_migrate` owns the schema
 - [ ] **cloudflared:** a locally managed tunnel, with `config.yml` in the repo, `--metrics 127.0.0.1:20241`, and `ingress validate` in CI
 - [ ] **First app:** one of my solo projects that needs no schema changes during the course. CI publishes on `main` only, with `--ignore-scripts` and the container baseline
@@ -313,9 +314,9 @@ Each fact lives in one place. When this plan and a design doc disagree, fix whic
 
 ### Phase 2: Floor, monitoring and alerting (Nov 23–29)
 - [ ] Create the `mon-prometheus` and `mon-loki` volumes
-- [ ] Prometheus (scrape trust, self-scrape with auth), node_exporter on the host, cAdvisor (pinned), blackbox-inside and blackbox-outside
-- [ ] Alertmanager (`127.0.0.1`, clustering off) → Discord; the four Healthchecks.io checks; the metric files and labels; the rules, with `promtool` tests (including "metric missing"); boot settling
-- [ ] Grafana, with dashboards as code, reached through `ssh -L`
+- [ ] Prometheus (scrape trust, self-scrape with auth), node_exporter on the host, cAdvisor (pinned), blackbox-inside and blackbox-outside *(Prometheus and node_exporter: 2026-12-15)*
+- [ ] Alertmanager (`127.0.0.1`, clustering off) → Discord; the four Healthchecks.io checks; the metric files and labels; the rules, with `promtool` tests (including "metric missing"); boot settling *(Alertmanager to Discord and the first six rules: 2026-12-15)*
+- [x] Grafana, with dashboards as code, reached through `ssh -L` *(2026-12-15: the `server` dashboard; later pieces add their own)*
 - [ ] Daily host checks; the weekly maintenance window, its reboot checks, and recreating the proxies after Docker updates
 - [ ] `nightshift-critical.timer` and the shutdown hook: a week in `DRY_RUN`, then live after their 4 drills (`design/power.md`)
 - [ ] The quarantine timer and `ConfigDrift`
