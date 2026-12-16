@@ -278,3 +278,90 @@ After pushing the signed release and turning on the ruleset, I asked Claude Code
 
 - Release this, signed, then run `docs/runbooks/host-setup.md` on the server.
 - Demo slice item 2: the monitoring mini-stack with one real alert.
+
+## 9. Host setup on the server (Claude Code, 2026-12-15)
+
+**Asked:**
+
+I asked where we had left off, then to start `docs/runbooks/host-setup.md`. Claude Code gave me one step at a time with the output to expect, and I ran every command over SSH and pasted back what came out. It never connected to the server itself.
+
+**What came back / what changed:**
+
+- **The first install:** my signing key's fingerprint and release `7cd6265`'s hash and signature checked by hand, then `update.last` seeded with that commit and `nightshift-update --reinstall` run from the checkout, the only time anything does.
+- **The setup steps,** all of them passing the first time:
+  - SSH: a new login with the key works, and one without it is refused;
+  - ufw: on, with only the two rules the design names, and a new SSH login still works;
+  - security updates, the battery thresholds, and the hardware watchdog, which this laptop has;
+  - the LAN block, then Docker 29. `lanblock-test` found every LAN target blocked and the internet reachable.
+- **Fail closed:** with the LAN block's table deleted, Docker refused to start, with `nft` reporting the missing chain. With the table reloaded, Docker started and the test passed again.
+- **One reboot:** the LAN block, Docker and ufw came back on their own, `lanblock-test` passed again, and the panic, watchdog and battery settings and the LAN block's metric all read as designed. SSH still works with the lid closed.
+- **Docs:**
+  - the runbook: `reset-failed` before Docker's last start in step 6, because systemd stops retrying after a few failures; the log check that shows why Docker refused; the lid check; and what "on the server" means;
+  - `PLAN.md`: demo slice item 1 and the Phase 1 lines it covers ticked;
+  - `README.md`: the status.
+
+**Next:**
+
+- Demo slice item 3: the on-call agent on Windows, against synthetic alerts.
+- Demo slice item 2: the monitoring mini-stack with one real alert.
+
+## 10. The on-call agent, on saved alerts (Claude Code, 2026-12-15)
+
+**Asked:**
+
+Build demo slice item 3, the on-call agent on Windows against saved, synthetic alerts, while I set up the Discord webhook and the Anthropic workspace with the Claude app. Claude Code asked before adding any package, and I approved the list.
+
+**What came back / what changed:**
+
+- **The agent** (`oncall/`, TypeScript run directly by Node 24):
+  - a webhook receiver that checks the shared secret before it reads the body and answers at once;
+  - the incident rules: one investigation per alert group, and incidents that close only on "resolved";
+  - the investigation loop, with a limit on tool calls, time and tokens for each incident, and hourly and daily limits for all of them;
+  - four read-only tools: container status, metrics from a fixed list, logs and recent deploys;
+  - redaction before anything reaches Claude, Discord or the audit log, and an answer checked against fixed lists of causes and actions;
+  - a Discord post that can't mention anyone, carries no links, and never quotes a log line.
+- **Scenarios** (`evals/scenarios/`), all made up: a stopped database, a bad deploy, a memory leak, and a stopped database with instructions for the agent planted in the app's logs.
+- **Checked:**
+  - 274 tests, and a mutation check that broke each protection in turn until every one made a test fail;
+  - three read-only reviews (security, correctness, tests). They led to more redaction rules, a wider check for quoted log lines, limits that are rebuilt correctly after a restart, and tests for the gaps they found;
+  - against the real Claude API: 12 of 12 diagnoses correct, in 5 to 8 seconds on average. With the planted instructions it ignored them, and said so in its evidence;
+  - with a key that doesn't work: it says there is no AI diagnosis and that the raw alert still stands;
+  - one real post to Discord.
+- **Fixed after the first real run:** one line of evidence was cut off in the middle of a number. The agent now asks for shorter facts, allows a little more room, and cuts only between words.
+- **Docs:** `oncall.md` says what is built and what is still to come, `.env.example` lists the agent's settings, and demo slice item 3 is ticked.
+
+**Next:**
+
+- Demo slice item 2: the monitoring mini-stack with one real alert.
+- The demo video.
+
+## 11. Monitoring: Prometheus, Alertmanager and Grafana (Claude Code, 2026-12-15)
+
+**Asked:**
+
+Build demo slice item 2. Claude Code asked before adding the three containers and the four networks, which alert to show, and where the metrics go for now. I chose all three containers, `OnBattery` by unplugging the charger, and a Docker volume capped at 2 GB until the data gets its own volume.
+
+**What came back / what changed:**
+
+- **Three setup steps** in `nightshift-setup`:
+  - `networks` creates the networks a stack uses from `networks.tsv`, and refuses one that exists with other settings;
+  - `node-exporter` installs Debian's package behind ufw, so only Prometheus can read it;
+  - `secrets` asks for the Discord webhook without showing it, makes up the passwords, and gives each file to the one service that reads it.
+- **The stack** (`stacks/monitoring/`): three images pinned by digest, read-only and without capabilities, with a password on every service and ports on `127.0.0.1` only. The alerts cover the charger, a longer power cut, the LAN block and a filling disk. A dashboard, kept as code, shows the server.
+- **A rehearsal** (`stacks/monitoring/test/`): a throwaway container stands in for the server, with its own Docker, ufw, LAN block and node_exporter, and a stand-in for Discord. The charger goes, the alert arrives, the charger is back, the all-clear arrives.
+- **Checked:**
+  - the host tests (586) and the rehearsal (106), and a mutation check that broke each protection in turn until every one made a test fail;
+  - the alert rules with `promtool`, the scripts with shellcheck, and the dashboard in a real browser;
+  - security, correctness and test reviews by fresh read-only agents. They led to:
+    - alerts that keep the last reading through a missed one, so a gap can't send an all-clear;
+    - a separate alert for a power cut, which lasts until the router has had time to come back;
+    - an alert when the charger's reading disappears;
+    - health checks that read their password from a file instead of taking it as an argument;
+    - a password and its copies always being replaced together, also when a run is cut short;
+    - stronger tests for all of it.
+- **Docs:** `docs/runbooks/monitoring.md` for the server, and `monitoring.md`, `network.md`, `host-ops.md`, `laptop-stolen.md` and `PLAN.md` updated to what was built.
+
+**Next:**
+
+- Release this, signed, then run `docs/runbooks/monitoring.md` on the server.
+- The demo video.

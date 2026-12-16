@@ -4,6 +4,7 @@ Run this once after `reinstall-server.md`, from Windows and over SSH to the serv
 
 - **Before you start:** the release you're installing is signed and pushed to `main`. On Windows, note its full hash: `git rev-parse origin/main`.
 - **Keep a second SSH window open** for the `ssh` and `ufw` steps, and check that you can still log in before closing the first one.
+- **"On the server" means in the SSH window,** not at the laptop's own keyboard. The prompt shows which machine a window is on.
 - What each step does is in `host/setup/nightshift-setup`'s header and `docs/design/host-ops.md`.
 
 ---
@@ -98,10 +99,14 @@ Docker must refuse to start without the LAN block:
 sudo systemctl stop docker.service docker.socket
 sudo nft delete table inet nightshift
 sudo systemctl start docker.service       # must FAIL
+sudo journalctl -u docker.service -n 12 --no-pager   # nft: No such file or directory, lan_block
 sudo systemctl reload nightshift-lanblock.service
+sudo systemctl reset-failed docker.service
 sudo systemctl start docker.service       # now works
 sudo nightshift-setup lanblock-test       # passes again
 ```
+
+Docker retries a failed start a few times on its own, until systemd refuses more ("Start request repeated too quickly"). `reset-failed` clears that count, so the last start isn't refused for it.
 
 ## 7. Reboot once (your call)
 
@@ -112,7 +117,8 @@ sudo systemctl reboot
 After it comes back:
 - `systemctl is-active nightshift-lanblock docker` shows `active` twice;
 - `sudo nightshift-setup lanblock-test` passes;
-- `cat /var/lib/nightshift/metrics/lanblock.prom` shows `nightshift_lanblock_loaded 1` within 5 minutes.
+- `cat /var/lib/nightshift/metrics/lanblock.prom` shows `nightshift_lanblock_loaded 1` within 5 minutes;
+- with the lid closed for a minute, `ssh nightshift` still logs you in.
 
 ---
 

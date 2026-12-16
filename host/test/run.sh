@@ -74,6 +74,11 @@ yes_if() {
   shift
   if "$@" >/dev/null 2>&1; then ok "$label"; else not_ok "$label"; fi
 }
+no_if() {
+  local label=$1
+  shift
+  if "$@" >/dev/null 2>&1; then not_ok "$label"; else ok "$label"; fi
+}
 must() { "$@" >/dev/null 2>&1 || { echo "setup failed: $*" >&2; exit 1; }; }
 
 # Stand-ins: each records its arguments in $CALLS and exits 0, unless the test
@@ -131,9 +136,14 @@ case "$name $*" in
     elif [ -n "${STUB_SSHD_T-}" ]; then cat "$STUB_SSHD_T"; else sshd_effective; fi ;;
   "sshd -T"*)
     if [ -n "${STUB_SSHD_T-}" ]; then cat "$STUB_SSHD_T"; else sshd_effective; fi ;;
+  "curl "*"127.0.0.1:9100"*) cat "${STUB_NODE_METRICS:-/dev/null}" ;;
+  "ufw status verbose"*) printf '%s\n' "Status: ${STUB_UFW_STATUS:-active}" "Default: ${STUB_UFW_DEFAULT:-deny} (incoming), allow (outgoing), deny (routed)" ;;
+  "apt-get install "*node-exporter*)
+    if [ -s "$NS_ROOT/etc/systemd/system/prometheus-node-exporter.service.d/10-nightshift.conf" ]; then echo "options in place at install" >>"$CALLS"; fi ;;
   "curl "*) out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done; cp "$STUB_KEY" "$out" ;;
   "docker info"*) echo "${STUB_LIVE_RESTORE:-true}" ;;
-  "docker network inspect "*) [[ " ${STUB_NETWORKS-} " == *" $3 "* ]] || exit 1 ;;
+  "docker network inspect "*) [[ " ${STUB_NETWORKS-} " == *" $3 "* ]] || exit 1
+    if [ -n "${STUB_NET_DIR-}" ]; then cat "$STUB_NET_DIR/$3"; fi ;;
   "docker run"*)
     if [ -n "${STUB_PROBE_FILE-}" ]; then cat "$STUB_PROBE_FILE"; else
       # Run the probe script itself, here: everything after the image name.
@@ -1236,7 +1246,7 @@ if want setup; then
   : >"$CALLS"
   STUB_KEY=$W/docker.asc setup docker
   check "docker installs once the LAN block is loaded and Docker's key matches" 0
-  called "... Docker's packages" "apt-get install -y -q --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+  called "... Docker's packages" "apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=300 docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
   if [ "$(grep -c '^apt-get update' "$CALLS")" = 2 ]; then ok "... after reading Docker's repository (a second apt-get update)"
   else not_ok "... after reading Docker's repository (a second apt-get update)"; fi
   file_has "... with the majors pinned" /etc/apt/preferences.d/docker "Pin: version 5:29.*"
@@ -1322,15 +1332,261 @@ if want setup; then
   check "lanblock-test probes LAN_TEST_HOST as well" 0 "192.0.2.60:445 is blocked"
   called_like "... asking the container for it" "192.0.2.60 22 192.0.2.60 445"
 
+  # networks: creates each network the stacks use from its networks.tsv row, and
+  # refuses one that exists with other settings.
+  setup_root
+  setup networks
+  check "networks creates the monitoring stack's networks" 0
+  create='docker network create --driver bridge --label io.nightshift.managed=true --subnet'
+  mode='-o com.docker.network.bridge.gateway_mode_ipv4'
+  called "... probe is internal, with an address on the host" "$create 10.200.1.0/24 --gateway 10.200.1.1 $mode=nat --internal probe"
+  called "... obs is internal, with none" "$create 10.200.2.0/24 --gateway 10.200.2.1 $mode=isolated --internal obs"
+  called "... admin isn't internal" "$create 10.200.7.0/24 --gateway 10.200.7.1 $mode=nat admin"
+  called "... and neither is egress_alertmanager" "$create 10.200.12.0/24 --gateway 10.200.12.1 $mode=nat egress_alertmanager"
+  yes_if "... and no others" test "$(grep -c '^docker network create' "$CALLS")" = 4
+  STUB_DOCKER_EXIT=1 setup networks
+  check "networks fails when Docker won't create one" 1 "can't create the network probe"
+
+  mkdir -p "$W/nets"
+  nets_ok() {
+    echo 'probe|bridge|true|false|10.200.1.0/24|10.200.1.1|nat|true|' >"$W/nets/probe"
+    echo 'obs|bridge|true|false|10.200.2.0/24|10.200.2.1|isolated|true|' >"$W/nets/obs"
+    echo 'admin|bridge|false|false|10.200.7.0/24|10.200.7.1|nat|true|' >"$W/nets/admin"
+    echo 'egress_alertmanager|bridge|false|false|10.200.12.0/24|10.200.12.1|nat|true|' >"$W/nets/egress_alertmanager"
+  }
+  nets_ok
+  : >"$CALLS"
+  STUB_NETWORKS="probe obs admin egress_alertmanager" STUB_NET_DIR=$W/nets setup networks
+  check "networks again changes nothing when they all match" 0 "already there"
+  not_called "... no create" "docker network create"
+  called "... after reading each one's real settings" 'docker network inspect obs --format {{.Name}}|{{.Driver}}|{{.Internal}}|{{.EnableIPv6}}|{{range .IPAM.Config}}{{.Subnet}}|{{.Gateway}}|{{end}}{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}|{{index .Labels "io.nightshift.managed"}}|{{index .Options "com.docker.network.bridge.name"}}'
+  for bad in 'obs|bridge|false|false|10.200.2.0/24|10.200.2.1|isolated|true|' 'obs|bridge|true|true|10.200.2.0/24|10.200.2.1|isolated|true|' \
+    'obs|bridge|true|false|10.200.2.0/24|10.200.2.1|nat|true|' 'obs|bridge|true|false|10.201.0.0/24|10.201.0.1|isolated|true|' \
+    'obs|bridge|true|false|10.200.2.0/24|10.200.2.1|isolated||' 'obs|macvlan|true|false|10.200.2.0/24|10.200.2.1|isolated|true|' \
+    'obs|bridge|true|false|10.200.2.0/24|10.200.2.1|isolated|true|lan0'; do
+    nets_ok
+    echo "$bad" >"$W/nets/obs"
+    STUB_NETWORKS="probe obs admin egress_alertmanager" STUB_NET_DIR=$W/nets setup networks
+    check "an existing network with other settings is refused ($bad)" 1 "obs exists with other settings"
+  done
+  tsv=$R/usr/local/lib/nightshift/setup/networks.tsv
+  cp "$tsv" "$W/networks.good"
+  # One bad field at a time, in obs's row.
+  for edit in 's/10.200.2.0\/24/10.200.2.1\/24/' 's/10.200.2.0\/24/--help/' 's/\t10.200.2.1\t/\t10.200.3.1\t/' 's/^obs\tcontrol\tyes/obs\tcontrol\tmaybe/' \
+    's/^obs\tcontrol/obs\tother/' '/^obs/s/isolated/routed/' 's/^obs\tcontrol\tyes/obs\tcontrol\tno/' '/^obs\t/d' '/^obs\t/p'; do
+    sed "$edit" "$W/networks.good" >"$tsv"
+    : >"$CALLS"
+    setup networks
+    check "a bad obs row in networks.tsv is refused ($edit)" 1 "networks.tsv"
+    not_called "... and obs isn't created" " obs"
+  done
+
+  # On a nat row nothing else would catch it, and the network would not be internal.
+  sed 's/^probe\tapp\tyes/probe\tapp\tYes/' "$W/networks.good" >"$tsv"
+  : >"$CALLS"
+  setup networks
+  check "an \"internal\" that isn't yes or no is refused" 1 "bad row for probe"
+  not_called "... and nothing is created" "docker network create"
+
+  # node-exporter: only behind ufw, with the textfile folder, and checked after.
+  ufw_node="ufw allow from 10.200.1.10 to 10.200.1.1 port 9100 proto tcp comment 'nightshift: node_exporter for Prometheus'"
+  echo "$ufw_node" >"$W/ufw-node"
+  printf '%s\n' 'node_textfile_scrape_error 0' 'nightshift_lanblock_loaded 1' 'node_power_supply_online{power_supply="AC"} 1' >"$W/node-ok"
+  setup_root
+  STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-ok setup node-exporter
+  check "node-exporter installs behind ufw" 0
+  called "... Debian's package, without the extra collectors" "apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=300 curl prometheus-node-exporter"
+  called "... restarted with our options" "systemctl restart prometheus-node-exporter.service"
+  called "... at every boot" "systemctl enable prometheus-node-exporter.service"
+  printf '%s\n' '[Service]' 'ExecStart=' \
+    'ExecStart=/usr/bin/prometheus-node-exporter --collector.textfile.directory=/var/lib/nightshift/metrics' >"$W/node-unit"
+  yes_if "... which clear Debian's ExecStart, then read the metrics folder" diff "$W/node-unit" \
+    <(grep -v '^#' "$R/etc/systemd/system/prometheus-node-exporter.service.d/10-nightshift.conf")
+  called "... and are in place before the package first starts it" "options in place at install"
+  yes_if "... (systemd reloaded before it too)" test \
+    "$(grep -n 'daemon-reload' "$CALLS" | head -1 | cut -d: -f1)" -lt "$(grep -n 'install.*prometheus-node-exporter' "$CALLS" | cut -d: -f1)"
+  for wait in 0 '1;id' 'a[0]' 100; do
+    STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-ok NS_WAIT=$wait setup node-exporter
+    check "an NS_WAIT of \"$wait\" is refused" 1 "NS_WAIT must be"
+  done
+  mv "$R/var/lib/nightshift/metrics" "$R/var/lib/nightshift/metrics.off"
+  : >"$CALLS"
+  STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-ok setup node-exporter
+  check "node-exporter refuses without the metrics folder" 1 "Run nightshift-setup tmpfiles first"
+  not_called "... before installing anything" "apt-get install"
+  mv "$R/var/lib/nightshift/metrics.off" "$R/var/lib/nightshift/metrics"
+  : >"$CALLS"
+  STUB_UFW_DEFAULT=allow STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-ok setup node-exporter
+  check "node-exporter refuses when ufw lets connections in by default" 1 "lets connections in by default"
+  not_called "... before installing anything" "apt-get install"
+  sed 's/from 10.200.1.10/from any/' "$W/ufw-node" >"$W/ufw-any"
+  : >"$CALLS"
+  STUB_UFW_ADDED=$W/ufw-any STUB_NODE_METRICS=$W/node-ok setup node-exporter
+  check "... or when its rule is for another address" 1 "Run nightshift-setup ufw first"
+  not_called "... before installing anything" "apt-get install"
+  : >"$CALLS"
+  STUB_UFW_STATUS=inactive STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-ok setup node-exporter
+  check "node-exporter refuses while ufw is off" 1 "ufw isn't on"
+  not_called "... before installing anything" "apt-get install"
+  : >"$CALLS"
+  STUB_NODE_METRICS=$W/node-ok setup node-exporter
+  check "node-exporter refuses without its ufw rule" 1 "Run nightshift-setup ufw first"
+  not_called "... before installing anything" "apt-get install"
+  grep -v lanblock "$W/node-ok" >"$W/node-nofile"
+  STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-nofile NS_WAIT=1 setup node-exporter
+  check "node-exporter fails when the metrics folder isn't read" 1 "doesn't show Nightshift's own metrics"
+  sed 's/error 0/error 1/' "$W/node-ok" >"$W/node-error"
+  STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-error NS_WAIT=1 setup node-exporter
+  check "... or when a file in it can't be read" 1 "can't read a file"
+  grep -v power_supply "$W/node-ok" >"$W/node-noac"
+  STUB_UFW_ADDED=$W/ufw-node STUB_NODE_METRICS=$W/node-noac setup node-exporter
+  check "a server with no AC reading is told that OnBattery can't fire" 0 "OnBattery can't fire"
+
+  # secrets: asks for the webhook, makes up the passwords, and never shows either.
+  setup_root
+  hook="https://discord.com/api/webhooks/123456789012345678/$(printf 'aB3_%.0s' {1..17})"
+  S=$R/etc/nightshift/secrets
+  mkdir -p "$W/spy"
+  for cmd in mkpasswd chown chmod mv cat install rm tr od head; do
+    printf '#!/bin/bash\nprintf "%%s\\n" "%s $*" >>"%s"\nexec %s "$@"\n' "$cmd" "$W/args" "$(command -v "$cmd")" >"$W/spy/$cmd"
+    chmod +x "$W/spy/$cmd"
+  done
+  secrets() { printf '%s\n' "$1" | env NS_ROOT="$R" PATH="${BROKEN:+$BROKEN:}$W/spy:$STUB:$PATH" timeout 60 bash "$src/host/setup/nightshift-setup" secrets >"$W/out" 2>&1; rc=$?; }
+  for bad in 'https://example.com/api/webhooks/123456789012345678/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+    "${hook/https/http}" "$hook/slack" "x$hook" "${hook/discord.com/discord.com.example.com}" "${hook:0:60}" "$hook ${hook}" ''; do
+    secrets "$bad"
+    check "secrets refuses what isn't a Discord webhook (${bad:0:44}...)" 1 "isn't a Discord webhook"
+    yes_if "... and writes no webhook" test ! -e "$S/alertmanager/discord_webhook"
+    [ -z "$bad" ] || not_said "... and doesn't show it" "${bad:(-20)}"
+  done
+  setup_root
+  : >"$W/args"
+  secrets "$hook"
+  check "secrets writes every file" 0
+  called "... after installing mkpasswd's package" "apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=300 whois"
+  cp "$W/args" "$W/args-first"
+  yes_if "... recording every program it runs" grep -qx 'mkpasswd --method=bcrypt --rounds=10 --stdin' "$W/args-first"
+  for f in alertmanager/discord_webhook grafana/admin_password prometheus/password prometheus/alertmanager_password; do
+    if grep -qF -- "$(cat "$S/$f")" "$W/args-first" "$CALLS"; then not_ok "... and $f is never one's argument"; else ok "... and $f is never one's argument"; fi
+  done
+  said "... and how to give Grafana a new password" "reset-admin-password --password-from-stdin"
+  not_said "... never showing the webhook" "aB3_aB3_"
+  yes_if "... the webhook exactly" test "$(cat "$S/alertmanager/discord_webhook")" = "$hook"
+  (cd "$S" && find . -mindepth 1 -printf '%y %m %U:%G %P\n' | sort -k4) >"$W/secret-files"
+  printf '%s\n' 'd 750 0:0 alertmanager' 'f 400 65534:65534 alertmanager/discord_webhook' \
+    'f 400 65534:65534 alertmanager/password' 'f 400 65534:65534 alertmanager/web.yml' 'd 750 0:0 grafana' 'f 400 472:0 grafana/admin_password' 'f 400 472:0 grafana/prometheus_password' \
+    'd 750 0:0 prometheus' 'f 400 65534:65534 prometheus/alertmanager_password' \
+    'f 400 65534:65534 prometheus/password' 'f 400 65534:65534 prometheus/web.yml' >"$W/secret-want"
+  yes_if "... each readable only by the service that uses it" diff "$W/secret-want" "$W/secret-files"
+  yes_if "... in a folder only root can open" test "$(stat -c '%a %u:%g' "$S")" = "750 0:0"
+  for f in grafana/admin_password prometheus/password prometheus/alertmanager_password; do
+    yes_if "... $f is 48 random hex digits" grep -qxE '[0-9a-f]{48}' "$S/$f"
+    not_said "... and isn't shown" "$(cat "$S/$f")"
+  done
+  yes_if "... the three passwords differ" test "$(sort -u "$S/grafana/admin_password" "$S/prometheus/password" "$S/prometheus/alertmanager_password" | grep -c .)" = 3
+  # match <label>: every copy of a password and every hash belong together.
+  match() {
+    local label=$1 pair web hash good=yes
+    cmp -s "$S/prometheus/password" "$S/grafana/prometheus_password" || good=no
+    cmp -s "$S/alertmanager/password" "$S/prometheus/alertmanager_password" || good=no
+    for pair in prometheus alertmanager; do
+      web=$S/$pair/web.yml
+      hash=$(sed -n 's/^  nightshift: "\(.*\)"$/\1/p' "$web")
+      [ "${#hash}" = 60 ] && [ "$(mkpasswd --method=bcrypt --salt="${hash:0:29}" --stdin <"$S/$pair/password")" = "$hash" ] || good=no
+    done
+    if [ "$good" = yes ]; then ok "$label"; else not_ok "$label"; fi
+  }
+  match "... with every copy and bcrypt hash matching its password"
+  cp -r "$S" "$W/secrets-before"
+  : >"$CALLS"
+  secrets ''
+  check "secrets again keeps every value and asks for nothing" 0 "kept"
+  yes_if "... unchanged" diff -r "$W/secrets-before" "$S"
+  # Any file of a set missing or empty: the whole set is made again, and the other isn't.
+  for f in prometheus/password prometheus/web.yml grafana/prometheus_password alertmanager/password alertmanager/web.yml prometheus/alertmanager_password; do
+    cp "$S/prometheus/password" "$W/old-prom"
+    cp "$S/alertmanager/password" "$W/old-am"
+    : >"$S/$f"
+    secrets ''
+    check "an empty $f has its whole set made again" 0
+    match "... and everything matches"
+    case $f in
+      alertmanager/* | prometheus/alertmanager_password)
+        no_if "... Alertmanager's password is new" cmp -s "$S/alertmanager/password" "$W/old-am"
+        yes_if "... Prometheus's isn't touched" cmp "$S/prometheus/password" "$W/old-prom" ;;
+      *)
+        no_if "... Prometheus's password is new" cmp -s "$S/prometheus/password" "$W/old-prom"
+        yes_if "... Alertmanager's isn't touched" cmp "$S/alertmanager/password" "$W/old-am" ;;
+    esac
+  done
+  # Cut short right after the first file of the set is back: the next run must notice.
+  mkdir -p "$W/broken"
+  printf '#!/bin/bash\n%s "$@" || exit 1\ncase "$*" in *prometheus/password) kill -KILL $PPID ;; esac\n' "$(command -v mv)" >"$W/broken/mv"
+  chmod +x "$W/broken/mv"
+  unlink "$S/prometheus/password"
+  BROKEN=$W/broken secrets ''
+  check "a run that is cut short fails" 1
+  yes_if "... with the first file already back" test -s "$S/prometheus/password"
+  secrets ''
+  check "... and the next run" 0
+  match "... makes everything match again"
+  # Its tools misbehave: nothing is saved, and the old set stays.
+  cp "$S/prometheus/password" "$W/old-prom"
+  unlink "$S/grafana/prometheus_password"
+  unlink "$W/broken/mv"
+  printf '#!/bin/bash\necho "\$6\$salt\$notbcrypt"\n' >"$W/broken/mkpasswd"
+  chmod +x "$W/broken/mkpasswd"
+  BROKEN=$W/broken secrets ''
+  check "a hash that isn't bcrypt is refused" 1 "didn't give a bcrypt hash"
+  unlink "$W/broken/mkpasswd"
+  printf '#!/bin/bash\nexit 0\n' >"$W/broken/od"
+  chmod +x "$W/broken/od"
+  BROKEN=$W/broken secrets ''
+  check "a password that isn't random hex is refused" 1 "can't make a random password"
+  unlink "$W/broken/od"
+  yes_if "... and the old password is still there both times" cmp "$S/prometheus/password" "$W/old-prom"
+  printf '#!/bin/bash\n[ $# = 0 ] || exec %s "$@"\nexit 0\n' "$(command -v cat)" >"$W/broken/cat"
+  chmod +x "$W/broken/cat"
+  BROKEN=$W/broken secrets ''
+  check "an empty value is never saved" 1 "nothing to write"
+  unlink "$W/broken/cat"
+  secrets ''
+  check "... and the next run" 0
+  match "... makes everything match"
+  unlink "$S/grafana/admin_password"
+  secrets ''
+  check "Grafana's own password is made again alone" 0 "reset-admin-password"
+  not_said "... with nothing else to recreate" "force-recreate"
+  unlink "$S/prometheus/web.yml"
+  secrets ''
+  said "... saying what to recreate" "docker compose"
+  yes_if "... leaving no temporary files" test -z "$(find "$S" -name '*.new*')"
+  env NS_ROOT="$R" setpriv --reuid=nobody --regid=nogroup --clear-groups bash "$src/host/setup/secrets-init.sh" >"$W/out" 2>&1
+  rc=$?
+  check "secrets-init.sh refuses to run without root" 1 "run it as root"
+  # On a real terminal, what is pasted at the prompt never shows.
+  setup_root
+  : >"$W/tty"
+  (
+    for _ in $(seq 100); do grep -q 'nothing shows as you paste' "$W/tty" && break; sleep 0.1; done
+    sleep 0.3
+    printf '%s\n' "$hook"
+    sleep 2
+  ) | env NS_ROOT="$R" PATH="$W/spy:$STUB:$PATH" timeout 60 script -qefc "bash $src/host/setup/nightshift-setup secrets" /dev/null >"$W/tty" 2>&1
+  yes_if "at a terminal, the webhook is saved" test "$(cat "$S/alertmanager/discord_webhook")" = "$hook"
+  if grep -q 'made alertmanager/discord_webhook' "$W/tty" && ! grep -qF 'aB3_aB3_' "$W/tty"; then ok "... and never shown"; else not_ok "... and never shown"; fi
+  rm -rf "$W/secrets-before"
+
   # "all" runs every step, in the runbook's order.
   setup_root
   mkdir -p "$R/home/nsadmin/.ssh" && cat "$W/key.pub" >"$R/home/nsadmin/.ssh/authorized_keys"
   all='192.0.2.1 53|192.0.2.1 80|192.168.100.1 80|192.0.2.50 22|192.0.2.50 53|192.0.2.50 445'
-  STUB_KEY=$W/docker.asc STUB_PROBE_FILE=$W/probe-ok STUB_SS_FILE=$W/ss-lan setup all
+  STUB_KEY=$W/docker.asc STUB_PROBE_FILE=$W/probe-ok STUB_SS_FILE=$W/ss-lan STUB_UFW_ADDED=$W/ufw-node \
+    STUB_NODE_METRICS=$W/node-ok setup all
   check "all runs every step" 0 "LAN block test passed"
   grep '^== ' "$W/out" | tr '\n' ' ' >"$W/order"
   yes_if "... in the runbook's order" test "$(cat "$W/order")" = \
-    "== tmpfiles == basics == ssh == ufw == upgrades == tlp == watchdog == lanblock == docker == lanblock-test "
+    "== tmpfiles == basics == ssh == ufw == upgrades == tlp == watchdog == lanblock == docker == networks == node-exporter == lanblock-test "
   nft delete table inet nightshift 2>/dev/null
 
   # write_metric takes a plain writer name only.

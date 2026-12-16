@@ -14,7 +14,7 @@ It takes about an hour. Work from the Windows laptop, with your password manager
 
 ## Secret inventory
 
-Every secret the server holds has a row here. Until `host/setup/secrets-init.sh` exists, this table is kept by hand. After that, it's generated from the script's inventory, and CI checks that every secret has a row (PLAN section 10).
+Every secret the server holds has a row here. This table is kept by hand, together with `host/setup/secrets-init.sh`. Later it's generated from the script's inventory, and CI checks that every secret has a row (PLAN section 10).
 
 | Secret | On the server | Revoke in | Step |
 |---|---|---|---|
@@ -28,7 +28,7 @@ Every secret the server holds has a row here. Until `host/setup/secrets-init.sh`
 | Tailscale node key (optional, D-4) | Tailscale's state directory | Tailscale admin console | 7 |
 | SSH host keys | `/etc/ssh/` | your `known_hosts` | 8 |
 | Database passwords | `/etc/nightshift/secrets/<app>/`, `<app>-migrate/`, `nightshift-db` roles | the new install | 9 |
-| Prometheus, amtool, on-call webhook and chaos credentials | their secrets folders | the new install | 9 |
+| Prometheus, Alertmanager, Grafana, amtool, on-call webhook and chaos credentials | their secrets folders | the new install | 9 |
 | Home Wi-Fi password, if it was ever entered | its network config | the router | 10 |
 | Restic password | `/etc/nightshift/secrets/restic/` | a new repo | 11 |
 
@@ -104,7 +104,7 @@ ssh-keygen -R <server IP>
 These are only valid on the server itself, but they were copied. The reinstall gives every one of them a new value through `secrets-init.sh`:
 - the app and `<app>_migrate` roles in `app-postgres`;
 - the `nightshift-db` roles;
-- Prometheus basic auth, the amtool credentials, the on-call webhook secret, and `CHAOS_TOKEN`.
+- Prometheus and Alertmanager basic auth, Grafana's admin password, the amtool credentials, the on-call webhook secret, and `CHAOS_TOKEN`.
 
 **Never reuse an old value**, even one from your password manager.
 

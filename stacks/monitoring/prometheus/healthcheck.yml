@@ -1,0 +1,4 @@
+# How Prometheus's own health check logs in (compose.yml).
+basic_auth:
+  username: nightshift
+  password_file: /run/secrets/prometheus_password

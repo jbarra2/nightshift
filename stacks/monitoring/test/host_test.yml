@@ -1,0 +1,243 @@
+# promtool test rules (run by run.sh). Each alert: fires, stays quiet when it
+# should, and what happens when its metric is missing.
+rule_files: [../prometheus/rules/host.yml]
+evaluation_interval: 15s
+tests:
+  - name: OnBattery fires a minute after the charger goes, and clears when it is back
+    interval: 15s
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "1x3 0x11 1x8"
+    alert_rule_test:
+      - {eval_time: 45s, alertname: OnBattery}
+      - {eval_time: 1m45s, alertname: OnBattery}
+      - eval_time: 2m
+        alertname: OnBattery
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server lost mains power and is running on its battery.
+              resolved: Mains power is back.
+      - {eval_time: 4m30s, alertname: OnBattery}
+
+  - name: OnBattery ignores a short blip, an empty USB-C port, and other jobs
+    interval: 15s
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "1x3 0x2 1x20"
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="ucsi-source-psy-USBC000:001"}'
+        values: "0x30"
+      - series: 'node_power_supply_online{job="other",power_supply="AC"}'
+        values: "0x30"
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: OnBattery}
+      - {eval_time: 3m, alertname: OnBattery}
+      - {eval_time: 6m, alertname: OnBattery}
+
+  - name: with the LAN block loaded and its file fresh, nothing fires
+    interval: 1m
+    input_series:
+      - series: 'nightshift_lanblock_loaded{job="node",instance="server"}'
+        values: "1x60"
+      - series: 'node_textfile_mtime_seconds{job="node",instance="server",file="/var/lib/nightshift/metrics/lanblock.prom"}'
+        values: "0+60x60"
+      - series: 'node_textfile_mtime_seconds{job="node",instance="server",file="/var/lib/nightshift/metrics/other.prom"}'
+        values: "0x60"
+    alert_rule_test:
+      - {eval_time: 30m, alertname: LanBlockMissing}
+      - {eval_time: 1h, alertname: LanBlockUnknown}
+
+  - name: LanBlockMissing fires when the table is gone
+    interval: 15s
+    input_series:
+      - series: 'nightshift_lanblock_loaded{job="node",instance="server"}'
+        values: "1x3 0x20"
+    alert_rule_test:
+      - {eval_time: 1m45s, alertname: LanBlockMissing}
+      - eval_time: 2m
+        alertname: LanBlockMissing
+        exp_alerts:
+          - exp_labels: {stack: host, severity: critical, scope: internal, category: host, investigate: "false", job: node, instance: server}
+            exp_annotations:
+              summary: The firewall table that keeps containers off the home network isn't loaded.
+              resolved: The firewall table is loaded again.
+
+  - name: LanBlockUnknown fires when the server's metrics are missing
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - {eval_time: 9m, alertname: LanBlockUnknown}
+      - {eval_time: 11m, alertname: LanBlockMissing}
+      - {eval_time: 11m, alertname: OnBattery}
+      - {eval_time: 11m, alertname: DiskFilling}
+      - eval_time: 10m
+        alertname: LanBlockUnknown
+        exp_alerts:
+          - exp_labels: {stack: host, severity: critical, scope: internal, category: host, investigate: "false", job: node}
+            exp_annotations: &unknown
+              summary: The server's own metrics are missing or old, so nobody can tell whether containers are kept off the home network.
+              resolved: The server's own metrics are back.
+
+  - name: LanBlockUnknown fires when the gauge still says 1 but its file is old
+    interval: 1m
+    input_series:
+      - series: 'nightshift_lanblock_loaded{job="node",instance="server"}'
+        values: "1x60"
+      - series: 'node_textfile_mtime_seconds{job="node",instance="server",file="/var/lib/nightshift/metrics/lanblock.prom"}'
+        values: "0x60"
+      - series: 'node_textfile_mtime_seconds{job="node",instance="server",file="/var/lib/nightshift/metrics/other.prom"}'
+        values: "0+60x60"
+    alert_rule_test:
+      - {eval_time: 25m, alertname: LanBlockUnknown}
+      - eval_time: 35m
+        alertname: LanBlockUnknown
+        exp_alerts:
+          - exp_labels: {stack: host, severity: critical, scope: internal, category: host, investigate: "false", job: node}
+            exp_annotations: *unknown
+
+  - name: DiskFilling fires above 80% on a real disk, and not for tmpfs or below it
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node",instance="server",device="/dev/sda2",fstype="ext4",mountpoint="/boot"}'
+        values: "19x30"
+      - series: 'node_filesystem_size_bytes{job="node",instance="server",device="/dev/sda2",fstype="ext4",mountpoint="/boot"}'
+        values: "100x30"
+      - series: 'node_filesystem_avail_bytes{job="node",instance="server",device="/dev/root",fstype="ext4",mountpoint="/"}'
+        values: "21x30"
+      - series: 'node_filesystem_size_bytes{job="node",instance="server",device="/dev/root",fstype="ext4",mountpoint="/"}'
+        values: "100x30"
+      - series: 'node_filesystem_avail_bytes{job="node",instance="server",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: "1x30"
+      - series: 'node_filesystem_size_bytes{job="node",instance="server",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: "100x30"
+      - series: 'node_filesystem_avail_bytes{job="node",instance="server",device="efivarfs",fstype="efivarfs",mountpoint="/sys/firmware/efi/efivars"}'
+        values: "1x30"
+      - series: 'node_filesystem_size_bytes{job="node",instance="server",device="efivarfs",fstype="efivarfs",mountpoint="/sys/firmware/efi/efivars"}'
+        values: "100x30"
+      - series: 'node_filesystem_avail_bytes{job="node",instance="server",device="overlay",fstype="overlay",mountpoint="/x"}'
+        values: "1x30"
+      - series: 'node_filesystem_size_bytes{job="node",instance="server",device="overlay",fstype="overlay",mountpoint="/x"}'
+        values: "100x30"
+    alert_rule_test:
+      - {eval_time: 9m, alertname: DiskFilling}
+      - eval_time: 10m
+        alertname: DiskFilling
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "true", job: node, instance: server, device: /dev/sda2, fstype: ext4, mountpoint: /boot}
+            exp_annotations:
+              summary: A disk on the server is more than 80% full.
+              resolved: The disk has room again.
+
+  - name: a missed scrape doesn't clear OnBattery, and a real reading does
+    interval: 15s
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "0x11 stale _x3 0x3 1x8"
+    alert_rule_test:
+      - eval_time: 2m45s
+        alertname: OnBattery
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server lost mains power and is running on its battery.
+              resolved: Mains power is back.
+      - eval_time: 3m15s
+        alertname: OnBattery
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server lost mains power and is running on its battery.
+              resolved: Mains power is back.
+      - eval_time: 4m45s
+        alertname: OnBattery
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server lost mains power and is running on its battery.
+              resolved: Mains power is back.
+      - {eval_time: 5m, alertname: OnBattery}
+
+  - name: a missed scrape doesn't clear LanBlockMissing
+    interval: 15s
+    input_series:
+      - series: 'nightshift_lanblock_loaded{job="node",instance="server"}'
+        values: "0x11 stale _x8 1x8"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LanBlockMissing
+        exp_alerts:
+          - exp_labels: {stack: host, severity: critical, scope: internal, category: host, investigate: "false", job: node, instance: server}
+            exp_annotations:
+              summary: The firewall table that keeps containers off the home network isn't loaded.
+              resolved: The firewall table is loaded again.
+      - {eval_time: 6m, alertname: LanBlockMissing}
+
+  # Out from minute 5 to minute 25, so this one lasts from 20 to 35.
+  - name: PowerCut outlasts a long outage, so it gets out once the router is back
+    interval: 1m
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "1x4 0x19 1x30"
+    alert_rule_test:
+      - {eval_time: 18m, alertname: PowerCut}
+      - eval_time: 20m
+        alertname: PowerCut
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server was without mains power for at least five minutes. It may be back by now.
+              resolved: Mains power has been back for ten minutes.
+      - eval_time: 30m
+        alertname: PowerCut
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server was without mains power for at least five minutes. It may be back by now.
+              resolved: Mains power has been back for ten minutes.
+      - {eval_time: 30m, alertname: OnBattery}
+      - {eval_time: 36m, alertname: PowerCut}
+
+  - name: PowerCut ignores a short outage, and needs a reading
+    interval: 1m
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "1x4 0x2 1x40"
+    alert_rule_test:
+      - {eval_time: 15m, alertname: PowerCut}
+      - {eval_time: 17m, alertname: PowerCut}
+      - {eval_time: 19m, alertname: PowerCut}
+
+  - name: ChargerReadingMissing fires when only that reading goes
+    interval: 1m
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "1x4 stale"
+      - series: 'up{job="node",instance="server"}'
+        values: "1x60"
+    alert_rule_test:
+      - {eval_time: 4m, alertname: ChargerReadingMissing}
+      - {eval_time: 14m, alertname: ChargerReadingMissing}
+      - eval_time: 16m
+        alertname: ChargerReadingMissing
+        exp_alerts:
+          - exp_labels: {stack: host, severity: warning, scope: internal, category: host, investigate: "false", job: node, instance: server, power_supply: AC}
+            exp_annotations:
+              summary: The server stopped reporting whether its charger is connected, so a power cut would go unnoticed.
+              resolved: The server reports its charger again.
+
+  - name: ChargerReadingMissing leaves a server that is down, or has no charger, to the other alerts
+    interval: 1m
+    input_series:
+      - series: 'node_power_supply_online{job="node",instance="server",power_supply="AC"}'
+        values: "1x4 stale"
+      - series: 'up{job="node",instance="server"}'
+        values: "1x4 0x60"
+    alert_rule_test:
+      - {eval_time: 30m, alertname: ChargerReadingMissing}
+  - name: ... (no charger)
+    interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="server"}'
+        values: "1x60"
+    alert_rule_test:
+      - {eval_time: 30m, alertname: ChargerReadingMissing}

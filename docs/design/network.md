@@ -13,7 +13,7 @@ Part of the Nightshift plan (`docs/PLAN.md`). This file owns: Docker networks, t
 
 Columns: `name`, `class` (`app`, `control`, `egress`, `household`), `internal` (yes/no), `subnet`, `gateway`, `gateway_mode` (`nat` or `isolated`), and fixed IPs (`service=ip,...`).
 
-- **`start-all.sh` creates the networks:** before any stack starts, it runs an idempotent `docker network create [--internal] --subnet … --gateway … -o com.docker.network.bridge.gateway_mode_ipv4=<mode> --label io.nightshift.managed=true <name>` for each row.
+- **`networks_ensure` (`host/lib/networks.sh`) creates the networks.** `nightshift-setup networks` runs it for the stacks built so far, and `start-all.sh` will run it before any stack starts. For each row, it runs an idempotent `docker network create [--internal] --subnet … --gateway … -o com.docker.network.bridge.gateway_mode_ipv4=<mode> --label io.nightshift.managed=true <name>`. A network that already exists with other settings is refused, never changed.
 - **Compose files never create networks:** every compose file declares the networks it uses as `external: true`, with `name:` equal to the key.
 - **CI generates from the same file:** the network rules, the compose policy's allowed names (`deploy.md`), and `pg_hba.conf`.
 - **Subnet ranges:**
@@ -115,7 +115,7 @@ ExecStartPre=/usr/sbin/nft list chain inet nightshift lan_block
 - Reload with `nft -c -f F && nft -f F` (`systemctl reload nightshift-lanblock`), never a unit restart. Stopping the unit leaves the table loaded.
 - **Never enable Debian's stock `nftables.service` config.** Its `flush ruleset` wipes Docker's rules. `nightshift-setup lanblock` refuses to run while it's enabled.
 - `nightshift-setup lanblock` checks the file with `nft -c` before writing anything, installs the Docker drop-in, and loads the table. `nightshift-setup docker` refuses to install Docker until the table is loaded.
-- A 5-minute timer (`nightshift-lanblock-metric.timer`, `host/maintenance/lanblock-metric.sh`) writes `nightshift_lanblock_loaded`, and `LanBlockMissing` alerts on `== 0 or absent(...)` (`monitoring.md`).
+- A 5-minute timer (`nightshift-lanblock-metric.timer`, `host/maintenance/lanblock-metric.sh`) writes `nightshift_lanblock_loaded`, and `LanBlockMissing` and `LanBlockUnknown` alert when it is 0, missing or old (`monitoring.md`).
 
 **Container-to-host traffic** goes through INPUT, which ufw handles (`nightshift-setup ufw`):
 - default-deny incoming;

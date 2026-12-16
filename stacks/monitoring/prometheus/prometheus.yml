@@ -1,0 +1,42 @@
+# docs/design/monitoring.md. Reload after a change: recreate the container.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+storage:
+  tsdb:
+    retention:
+      time: 30d
+      size: 2GB
+
+rule_files: [/etc/prometheus/rules/*.yml]
+
+alerting:
+  alertmanagers:
+    - basic_auth: &alertmanager_login
+        username: nightshift
+        password_file: /run/secrets/prometheus_alertmanager_password
+      static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # The server itself: Debian's node_exporter, through the probe network's gateway.
+  - job_name: node
+    static_configs:
+      - targets: ["10.200.1.1:9100"]
+        labels: {instance: server}
+
+  - job_name: prometheus
+    basic_auth:
+      username: nightshift
+      password_file: /run/secrets/prometheus_password
+    static_configs:
+      - targets: ["10.200.2.10:9090"]
+        labels: {instance: prometheus}
+
+  - job_name: alertmanager
+    basic_auth: *alertmanager_login
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels: {instance: alertmanager}
